@@ -1,0 +1,38 @@
+{
+  "name": "opencode-openai-use",
+  "version": "0.1.0",
+  "description": "OpenAI usage sidebar and /openai-use command for the OpenCode TUI.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "exports": {
+    "./tui": "./src/tui.tsx"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@opencode/client": "2.4.2",
+    "@opencode/plugin": "2.4.2"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/theme": "2.4.2",
+    "@opentui/core": "0.9.9",
+    "@opentui/solid": "0.9.9",
+    "@types/node": "^24.0.0",
+    "solid-js": "1.9.17",
+    "typescript": "6.0.3"
+  }
+}
