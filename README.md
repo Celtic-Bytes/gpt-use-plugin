@@ -37,7 +37,7 @@ the details dialog — clearly separated from the quota.
 - **Local usage** is the 30-day total of OpenAI model rows recorded by the
   **connected OpenCode server** (input/output/reasoning/cache tokens and a
   USD estimate) — that server may be remote, in which case the number covers
-  what *that* server recorded, not necessarily this machine. It is an
+  what _that_ server recorded, not necessarily this machine. It is an
   estimate of recorded activity, **not an official bill and not a balance**.
   If several credentials are used against that server, the number covers all
   of them together. It is shown **only in the `/openai-use` details dialog**,
@@ -233,7 +233,7 @@ type system enforces parity with English.
 cd opencode-openai-use   # your local checkout
 npm install        # dev dependencies only; not needed for loading
 npm run typecheck  # tsc --noEmit
-npm test           # node --test (view model, adapters, i18n, package)
+npm test           # vitest run (view model, adapters, i18n, package)
 ```
 
 Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
@@ -241,6 +241,25 @@ Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
 `src/codex.ts` (ChatGPT quota adapter: reads the stored login and calls the
 usage endpoint), `src/i18n.ts` (catalogs and localizer), `src/ids.ts`
 (stable identifiers). Tests live in `tests/`.
+
+## Scripts
+
+All development tooling runs from the checkout root with npm. There is no
+build step: OpenCode loads the TypeScript source directly.
+
+| Script                  | What it does                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `npm run typecheck`     | Type-checks `src/` and `tests/` with `tsc --noEmit`.                                                                    |
+| `npm run lint`          | Lints the project with ESLint and the TypeScript rules. Fails on errors; warnings are reported but do not fail the run. |
+| `npm run lint:fix`      | Like `lint`, but applies safe automatic fixes first (e.g. unused variables).                                            |
+| `npm run format`        | Formats all sources, tests, and docs in place with Prettier.                                                            |
+| `npm run format:check`  | Checks formatting without changing files; fails if anything is unformatted.                                             |
+| `npm test`              | Runs the unit test suite (Vitest) once and exits.                                                                       |
+| `npm run test:watch`    | Runs Vitest in watch mode while you edit.                                                                               |
+| `npm run test:coverage` | Runs the suite once and prints a V8 coverage report for `src/`.                                                         |
+| `npm run check`         | The full gate in one command: typecheck + lint + format check + tests.                                                  |
+
+After any change, run `npm run check` before committing.
 
 ## Privacy
 

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { it, expect } from "vitest";
 import {
   CATALOGS,
   SUPPORTED_LOCALES,
@@ -10,149 +9,157 @@ import {
   type CatalogKey,
 } from "../src/i18n.ts";
 
-test("normalizeTag: underscore, case, and env encoding variants", () => {
-  assert.equal(normalizeTag("fr_FR.UTF-8"), "fr-fr");
-  assert.equal(normalizeTag("es_MX"), "es-mx");
-  assert.equal(normalizeTag("  ES-mx  "), "es-mx");
-  assert.equal(normalizeTag("de-DE@UTF-8"), "de-de");
-  assert.equal(normalizeTag("C"), null);
-  assert.equal(normalizeTag("POSIX"), null);
-  assert.equal(normalizeTag("en_US.ISO-8859-1"), "en-us");
-  assert.equal(normalizeTag(123), null);
-  assert.equal(normalizeTag(undefined), null);
+it("normalizeTag: underscore, case, and env encoding variants", () => {
+  expect(normalizeTag("fr_FR.UTF-8")).toBe("fr-fr");
+  expect(normalizeTag("es_MX")).toBe("es-mx");
+  expect(normalizeTag("  ES-mx  ")).toBe("es-mx");
+  expect(normalizeTag("de-DE@UTF-8")).toBe("de-de");
+  expect(normalizeTag("C")).toBe(null);
+  expect(normalizeTag("POSIX")).toBe(null);
+  expect(normalizeTag("en_US.ISO-8859-1")).toBe("en-us");
+  expect(normalizeTag(123)).toBe(null);
+  expect(normalizeTag(undefined)).toBe(null);
 });
 
-test("matchTag: exact, base-code, and region matching; unsupported falls out", () => {
-  assert.equal(matchTag("en"), "en");
-  assert.equal(matchTag("es"), "es");
-  assert.equal(matchTag("fr"), "fr");
-  assert.equal(matchTag("es-mx"), "es");
-  assert.equal(matchTag("fr-fr"), "fr");
-  assert.equal(matchTag("en-us"), "en");
-  assert.equal(matchTag("de-de"), null);
-  assert.equal(matchTag(null), null);
+it("matchTag: exact, base-code, and region matching; unsupported falls out", () => {
+  expect(matchTag("en")).toBe("en");
+  expect(matchTag("es")).toBe("es");
+  expect(matchTag("fr")).toBe("fr");
+  expect(matchTag("es-mx")).toBe("es");
+  expect(matchTag("fr-fr")).toBe("fr");
+  expect(matchTag("en-us")).toBe("en");
+  expect(matchTag("de-de")).toBe(null);
+  expect(matchTag(null)).toBe(null);
 });
 
-test("resolveLocale: explicit supported option wins; unsupported options fall through to auto detection", () => {
-  assert.equal(resolveLocale("es", {}), "es");
-  assert.equal(resolveLocale("ES_MX", {}), "es");
-  assert.equal(resolveLocale("fr_FR.UTF-8", {}), "fr");
-  assert.equal(resolveLocale("en-US", {}), "en");
+it("resolveLocale: explicit supported option wins; unsupported options fall through to auto detection", () => {
+  expect(resolveLocale("es", {})).toBe("es");
+  expect(resolveLocale("ES_MX", {})).toBe("es");
+  expect(resolveLocale("fr_FR.UTF-8", {})).toBe("fr");
+  expect(resolveLocale("en-US", {})).toBe("en");
   // Explicit but unsupported: the host launch locale is consulted (the
   // option does not dead-end at English).
-  assert.equal(resolveLocale("de-DE", { LANG: "es_ES.UTF-8" }), "es");
-  assert.equal(resolveLocale("de-DE", { LC_ALL: "fr_FR.UTF-8" }), "fr");
+  expect(resolveLocale("de-DE", { LANG: "es_ES.UTF-8" })).toBe("es");
+  expect(resolveLocale("de-DE", { LC_ALL: "fr_FR.UTF-8" })).toBe("fr");
   // ...and with no launch locale, the Intl runtime locale is the source.
   const runtime = matchTag(normalizeTag(Intl.DateTimeFormat().resolvedOptions().locale)) ?? "en";
-  assert.equal(resolveLocale("de", {}), runtime);
-  assert.equal(resolveLocale("garbage!!", {}), runtime);
+  expect(resolveLocale("de", {})).toBe(runtime);
+  expect(resolveLocale("garbage!!", {})).toBe(runtime);
 });
 
-test("resolveLocale: auto and unset detect from host launch locale with LC_ALL priority", () => {
-  assert.equal(resolveLocale("auto", { LC_ALL: "fr_FR.UTF-8", LC_MESSAGES: "de_DE.UTF-8", LANG: "es_ES.UTF-8" }), "fr");
-  assert.equal(resolveLocale(undefined, { LC_MESSAGES: "es_MX", LANG: "fr_FR.UTF-8" }), "es");
-  assert.equal(resolveLocale("auto", { LANG: "fr" }), "fr");
+it("resolveLocale: auto and unset detect from host launch locale with LC_ALL priority", () => {
+  expect(
+    resolveLocale("auto", {
+      LC_ALL: "fr_FR.UTF-8",
+      LC_MESSAGES: "de_DE.UTF-8",
+      LANG: "es_ES.UTF-8",
+    }),
+  ).toBe("fr");
+  expect(resolveLocale(undefined, { LC_MESSAGES: "es_MX", LANG: "fr_FR.UTF-8" })).toBe("es");
+  expect(resolveLocale("auto", { LANG: "fr" })).toBe("fr");
   // No launch locale variables: the Intl runtime locale is the detection source.
   const runtime = matchTag(normalizeTag(Intl.DateTimeFormat().resolvedOptions().locale)) ?? "en";
-  assert.equal(resolveLocale(undefined, {}), runtime);
+  expect(resolveLocale(undefined, {})).toBe(runtime);
 });
 
-test("resolveLocale: LC_ALL overrides lower categories, even when unsupported", () => {
+it("resolveLocale: LC_ALL overrides lower categories, even when unsupported", () => {
   // Effective host language is German (unsupported): falls to English. The
   // lower-priority Spanish LANG must not be consulted (no guessing).
-  assert.equal(resolveLocale("auto", { LC_ALL: "de_DE.UTF-8", LANG: "es_ES.UTF-8" }), "en");
+  expect(resolveLocale("auto", { LC_ALL: "de_DE.UTF-8", LANG: "es_ES.UTF-8" })).toBe("en");
   // Same rule one level down: LC_MESSAGES set to an unsupported language
   // beats LANG.
-  assert.equal(resolveLocale("auto", { LC_MESSAGES: "de_DE.UTF-8", LANG: "es_ES.UTF-8" }), "en");
+  expect(resolveLocale("auto", { LC_MESSAGES: "de_DE.UTF-8", LANG: "es_ES.UTF-8" })).toBe("en");
   // C/POSIX are treated as absent, so LANG is used.
-  assert.equal(resolveLocale("auto", { LC_ALL: "C", LC_MESSAGES: "POSIX", LANG: "es_ES.UTF-8" }), "es");
+  expect(resolveLocale("auto", { LC_ALL: "C", LC_MESSAGES: "POSIX", LANG: "es_ES.UTF-8" })).toBe(
+    "es",
+  );
 });
 
-test("resolveLocale: Intl runtime locale is the last detection source", () => {
+it("resolveLocale: Intl runtime locale is the last detection source", () => {
   const runtime = Intl.DateTimeFormat().resolvedOptions().locale;
   const expected = matchTag(normalizeTag(runtime)) ?? "en";
-  assert.equal(resolveLocale("auto", {}), expected);
+  expect(resolveLocale("auto", {})).toBe(expected);
 });
 
-test("catalogs: every locale has exactly the English key set", () => {
+it("catalogs: every locale has exactly the English key set", () => {
   const enKeys = Object.keys(CATALOGS.en).sort();
-  assert.ok(enKeys.length > 20, "catalog should be substantial");
+  expect(enKeys.length > 20).toBeTruthy();
   for (const locale of SUPPORTED_LOCALES) {
-    assert.deepEqual(Object.keys(CATALOGS[locale]).sort(), enKeys, `locale ${locale} keys`);
+    expect(Object.keys(CATALOGS[locale]).sort()).toEqual(enKeys);
   }
 });
 
-test("catalogs: no empty strings and the command is always /openai-use", () => {
+it("catalogs: no empty strings and the command is always /openai-use", () => {
   for (const locale of SUPPORTED_LOCALES) {
-    for (const [key, value] of Object.entries(CATALOGS[locale])) {
-      assert.ok(value.trim().length > 0, `${locale}.${key} must not be empty`);
+    for (const [_key, value] of Object.entries(CATALOGS[locale])) {
+      expect(value.trim().length > 0).toBeTruthy();
     }
-    assert.equal(CATALOGS[locale].command, "/openai-use");
+    expect(CATALOGS[locale].command).toBe("/openai-use");
   }
 });
 
-test("localizer: translations and template substitution", () => {
+it("localizer: translations and template substitution", () => {
   const en = createLocalizer("en");
   const es = createLocalizer("es");
   const fr = createLocalizer("fr");
-  assert.equal(en.t("sidebarTitle"), "ChatGPT quota");
-  assert.equal(es.t("sidebarTitle"), "Cuota de ChatGPT");
-  assert.equal(fr.t("sidebarTitle"), "Quota ChatGPT");
-  assert.equal(en.tf("remaining", { pct: 28 }), "28% remaining");
-  assert.equal(es.tf("remaining", { pct: 28 }), "28% restante");
-  assert.equal(fr.tf("remaining", { pct: 28 }), "28% restant");
+  expect(en.t("sidebarTitle")).toBe("ChatGPT quota");
+  expect(es.t("sidebarTitle")).toBe("Cuota de ChatGPT");
+  expect(fr.t("sidebarTitle")).toBe("Quota ChatGPT");
+  expect(en.tf("remaining", { pct: 28 })).toBe("28% remaining");
+  expect(es.tf("remaining", { pct: 28 })).toBe("28% restante");
+  expect(fr.tf("remaining", { pct: 28 })).toBe("28% restant");
   // Missing variables leave the placeholder intact rather than crashing.
-  assert.equal(en.tf("remaining", {}), "{pct}% remaining");
+  expect(en.tf("remaining", {})).toBe("{pct}% remaining");
 });
 
-test("localizer: Intl number, currency, and token formatting", () => {
+it("localizer: Intl number, currency, and token formatting", () => {
   const en = createLocalizer("en");
   const es = createLocalizer("es");
-  assert.equal(en.formatNumber(1234567), "1,234,567");
-  assert.equal(es.formatNumber(1234567), "1.234.567");
-  assert.equal(en.formatUSD(12.5), "$12.50");
-  assert.equal(en.formatTokens(1234567), "1.2M");
-  assert.equal(en.formatTokens(950), "950");
+  expect(en.formatNumber(1234567)).toBe("1,234,567");
+  expect(es.formatNumber(1234567)).toBe("1.234.567");
+  expect(en.formatUSD(12.5)).toBe("$12.50");
+  expect(en.formatTokens(1234567)).toBe("1.2M");
+  expect(en.formatTokens(950)).toBe("950");
   // Non-finite values are reported as unknown, never fabricated.
-  assert.equal(en.formatNumber(Number.NaN), en.t("unknown"));
-  assert.equal(en.formatUSD(Infinity), en.t("unknown"));
+  expect(en.formatNumber(Number.NaN)).toBe(en.t("unknown"));
+  expect(en.formatUSD(Infinity)).toBe(en.t("unknown"));
 });
 
-test("localizer: duration formatting uses at most two leading units, no months", () => {
+it("localizer: duration formatting uses at most two leading units, no months", () => {
   const en = createLocalizer("en");
   const es = createLocalizer("es");
-  assert.equal(en.formatDuration(0), "0s");
-  assert.equal(en.formatDuration(45_000), "45s");
-  assert.equal(en.formatDuration(6_120_000), "1h 42min");
-  assert.equal(en.formatDuration(288_000_000), "3d 8h");
+  expect(en.formatDuration(0)).toBe("0s");
+  expect(en.formatDuration(45_000)).toBe("45s");
+  expect(en.formatDuration(6_120_000)).toBe("1h 42min");
+  expect(en.formatDuration(288_000_000)).toBe("3d 8h");
   // 30 days is shown as days, never as a calendar month.
-  assert.equal(en.formatDuration(30 * 86_400_000), "30d");
-  assert.equal(es.formatDuration(6_120_000), "1h 42min");
-  assert.equal(en.formatDuration(Number.NaN), en.t("unknown"));
-  assert.equal(en.formatDuration(-1), en.t("unknown"));
+  expect(en.formatDuration(30 * 86_400_000)).toBe("30d");
+  expect(es.formatDuration(6_120_000)).toBe("1h 42min");
+  expect(en.formatDuration(Number.NaN)).toBe(en.t("unknown"));
+  expect(en.formatDuration(-1)).toBe(en.t("unknown"));
 });
 
-test("localizer: countdown from Unix seconds", () => {
+it("localizer: countdown from Unix seconds", () => {
   const en = createLocalizer("en");
   const now = 1_730_943_600_000; // 2025-01-06T12:00:00Z
-  assert.equal(en.formatCountdown(1_730_947_200, now), "resets in 1h");
-  assert.equal(en.formatCountdown(1_730_943_600, now), en.t("resetNow"));
-  assert.equal(en.formatCountdown(1_730_943_500, now), en.t("resetNow"));
-  assert.equal(en.formatCountdown(Number.NaN, now), en.t("unknown"));
+  expect(en.formatCountdown(1_730_947_200, now)).toBe("resets in 1h");
+  expect(en.formatCountdown(1_730_943_600, now)).toBe(en.t("resetNow"));
+  expect(en.formatCountdown(1_730_943_500, now)).toBe(en.t("resetNow"));
+  expect(en.formatCountdown(Number.NaN, now)).toBe(en.t("unknown"));
 });
 
-test("localizer: absolute date-time formatting uses the locale", () => {
+it("localizer: absolute date-time formatting uses the locale", () => {
   const en = createLocalizer("en");
   const fr = createLocalizer("fr");
   // 1_730_947_200s is Nov 7, 2024 18:40 UTC; the local year is 2024 in any zone.
   const enText = en.formatDateTime(1_730_947_200);
   const frText = fr.formatDateTime(1_730_947_200);
-  assert.ok(enText.includes("2024"), `en date should contain the year: ${enText}`);
-  assert.notEqual(enText, frText, "locale should change the rendering");
-  assert.equal(en.formatDateTime(Number.NaN), en.t("unknown"));
+  expect(enText.includes("2024")).toBeTruthy();
+  expect(enText).not.toBe(frText);
+  expect(en.formatDateTime(Number.NaN)).toBe(en.t("unknown"));
 });
 
-test("localizer: catalog keys used by formatters exist in every locale", () => {
+it("localizer: catalog keys used by formatters exist in every locale", () => {
   const required: CatalogKey[] = [
     "remaining",
     "used",
@@ -168,7 +175,7 @@ test("localizer: catalog keys used by formatters exist in every locale", () => {
   ];
   for (const locale of SUPPORTED_LOCALES) {
     for (const key of required) {
-      assert.ok(CATALOGS[locale][key], `${locale}.${key}`);
+      expect(CATALOGS[locale][key]).toBeTruthy();
     }
   }
 });

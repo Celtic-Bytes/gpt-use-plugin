@@ -41,21 +41,10 @@
 import { Plugin } from "@opencode/plugin/tui";
 import type { RGBA } from "@opentui/core";
 import { createMemo, createSignal, For, Show, onCleanup, onMount, type JSX } from "solid-js";
-import {
-  fetchLocalOpenAIUsage,
-  type LocalUsageResult,
-} from "./usage.ts";
-import {
-  readCodexQuota,
-  type CodexQuotaResult,
-} from "./codex.ts";
+import { fetchLocalOpenAIUsage, type LocalUsageResult } from "./usage.ts";
+import { readCodexQuota, type CodexQuotaResult } from "./codex.ts";
 import { createLocalizer, resolveLocale, type Localizer } from "./i18n.ts";
-import {
-  buildCompactView,
-  buildDialogView,
-  buildSidebarView,
-  type WindowLevel,
-} from "./view.ts";
+import { buildCompactView, buildDialogView, buildSidebarView, type WindowLevel } from "./view.ts";
 import { COMMAND_NAME, PLUGIN_ID } from "./ids.ts";
 
 /** Periodic refresh interval while the plugin is active (60-120s window). */
@@ -175,7 +164,9 @@ export default Plugin.define({
     // ---- details dialog (native JSX; Escape closes via the host dialog)
     const dialogView = () =>
       buildDialogView(
-        retrievedAt() !== undefined ? { ...currentInput(), retrievedAt: retrievedAt() } : currentInput(),
+        retrievedAt() !== undefined
+          ? { ...currentInput(), retrievedAt: retrievedAt() }
+          : currentInput(),
       );
 
     function openDetails(): void {
@@ -196,9 +187,7 @@ export default Plugin.define({
             {(section) => (
               <box flexDirection="column" gap={0}>
                 <text fg={theme.text.muted}>{section.heading}</text>
-                <For each={section.lines}>
-                  {(line) => <text fg={theme.text.base}>{line}</text>}
-                </For>
+                <For each={section.lines}>{(line) => <text fg={theme.text.base}>{line}</text>}</For>
               </box>
             )}
           </For>

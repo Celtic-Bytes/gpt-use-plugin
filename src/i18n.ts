@@ -51,8 +51,7 @@ const en = {
   localLoading: "Reading local usage from OpenCode…",
   // ChatGPT quota section (the OpenCode-stored ChatGPT login)
   codexHeading: "ChatGPT account",
-  codexNote:
-    "Live quota of the ChatGPT login stored in OpenCode (Codex sign-in method).",
+  codexNote: "Live quota of the ChatGPT login stored in OpenCode (Codex sign-in method).",
   remaining: "{pct}% remaining",
   used: "{pct}% used",
   unknown: "unknown",
@@ -195,7 +194,8 @@ const es: Record<CatalogKey, string> = {
   resetPassedShort: "reinicio informado ya pasó",
   resetsIn: "se reinicia en {duration}",
   noQuotaData: "La cuenta de ChatGPT no informa de ventanas de cuota.",
-  reasonDisabled: "La cuota de ChatGPT está desactivada. Actívala con la opción del plugin codexQuota: true.",
+  reasonDisabled:
+    "La cuota de ChatGPT está desactivada. Actívala con la opción del plugin codexQuota: true.",
   reasonNoCompatibleCredential:
     "No se encontró un inicio de sesión de ChatGPT compatible. En /connect, inicia sesión en OpenAI con un método Codex (navegador o headless) usando la cuenta de ChatGPT que quieres seguir.",
   reasonAuthFailed:
@@ -226,7 +226,8 @@ const fr: Record<CatalogKey, string> = {
   detailsTitle: "Détails de l'utilisation d'OpenAI",
   updatedAt: "Actualisé {time}",
   command: "/openai-use",
-  commandDescription: "Afficher l'utilisation d'OpenAI : statistiques locales et quota ChatGPT optionnel",
+  commandDescription:
+    "Afficher l'utilisation d'OpenAI : statistiques locales et quota ChatGPT optionnel",
   localHeading: "Utilisation locale d'OpenAI · 30 derniers jours",
   localScopeNote:
     "Enregistrée par le serveur OpenCode connecté ; peut inclure plusieurs identifiants. Estimations, pas une facturation officielle et non le quota restant.",
@@ -239,8 +240,7 @@ const fr: Record<CatalogKey, string> = {
   noLocalData: "Aucune utilisation d'OpenAI enregistrée au cours des 30 derniers jours.",
   localLoading: "Lecture de l'utilisation locale depuis OpenCode…",
   codexHeading: "Compte ChatGPT",
-  codexNote:
-    "Quota en direct de la connexion ChatGPT stockée dans OpenCode (méthode Codex).",
+  codexNote: "Quota en direct de la connexion ChatGPT stockée dans OpenCode (méthode Codex).",
   remaining: "{pct}% restant",
   used: "{pct}% utilisé",
   unknown: "inconnu",
@@ -255,7 +255,8 @@ const fr: Record<CatalogKey, string> = {
   resetPassedShort: "réinitialisation indiquée dépassée",
   resetsIn: "réinitialisation dans {duration}",
   noQuotaData: "Le compte ChatGPT ne renvoie aucune fenêtre de quota.",
-  reasonDisabled: "Le quota ChatGPT est désactivé. Activez-le avec l'option du plugin codexQuota : true.",
+  reasonDisabled:
+    "Le quota ChatGPT est désactivé. Activez-le avec l'option du plugin codexQuota : true.",
   reasonNoCompatibleCredential:
     "Aucune connexion ChatGPT compatible trouvée. Dans /connect, connectez-vous à OpenAI avec une méthode Codex (navigateur ou headless) en utilisant le compte ChatGPT à suivre.",
   reasonAuthFailed:
@@ -269,7 +270,8 @@ const fr: Record<CatalogKey, string> = {
   quotaUnavailable: "Quota indisponible",
   errorStats: "Impossible de lire l'utilisation locale depuis OpenCode.",
   dashboardsHeading: "Tableaux de bord officiels",
-  dashboardModern: "Utilisation de ChatGPT (connexion moderne) : https://chatgpt.com/settings/usage",
+  dashboardModern:
+    "Utilisation de ChatGPT (connexion moderne) : https://chatgpt.com/settings/usage",
   dashboardCodex: "Utilisation de Codex : https://chatgpt.com/codex/settings/usage",
   dashboardApi: "Utilisation et facturation de l'API : https://platform.openai.com/usage",
   compactQuota: "{label} : {pct}% restant · {reset}",
@@ -327,7 +329,8 @@ export function createLocalizer(locale: Locale): Localizer {
       vars && name in vars ? String(vars[name]) : match,
     );
 
-  const guard = (value: number): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const guard = (value: number): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
 
   const numberFormat = new Intl.NumberFormat(tag);
   const usdFormat = new Intl.NumberFormat(tag, { style: "currency", currency: "USD" });
@@ -360,7 +363,8 @@ export function createLocalizer(locale: Locale): Localizer {
     if (days > 0) parts.push(`${numberFormat.format(days)}${t("unitDay")}`);
     if (hours > 0) parts.push(`${numberFormat.format(hours)}${t("unitHour")}`);
     if (minutes > 0) parts.push(`${numberFormat.format(minutes)}${t("unitMinute")}`);
-    if (seconds > 0 && parts.length === 0) parts.push(`${numberFormat.format(seconds)}${t("unitSecond")}`);
+    if (seconds > 0 && parts.length === 0)
+      parts.push(`${numberFormat.format(seconds)}${t("unitSecond")}`);
     return parts.slice(0, 2).join(" ");
   };
   const formatCountdown = (resetsAtSec: number, nowMs?: number): string => {
@@ -396,4 +400,3 @@ export function createLocalizer(locale: Locale): Localizer {
     formatDateTime,
   };
 }
-

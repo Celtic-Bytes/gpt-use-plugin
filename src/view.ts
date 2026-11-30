@@ -209,8 +209,13 @@ export function buildWindowView(
   }
 
   const pctText =
-    remainingPct === null ? localizer.t("unknown") : localizer.tf("remaining", { pct: formatPctValue(remainingPct, localizer) });
-  const usedText = usedPct === null ? localizer.t("unknown") : localizer.tf("used", { pct: formatPctValue(usedPct, localizer) });
+    remainingPct === null
+      ? localizer.t("unknown")
+      : localizer.tf("remaining", { pct: formatPctValue(remainingPct, localizer) });
+  const usedText =
+    usedPct === null
+      ? localizer.t("unknown")
+      : localizer.tf("used", { pct: formatPctValue(usedPct, localizer) });
   // Sidebar metadata line: used + concise reset. An unknown window has
   // nothing to add next to its "unknown" header, so it carries none.
   const metaLine = usedPct === null ? "" : `${usedText} · ${resetShort}`;
@@ -220,7 +225,11 @@ export function buildWindowView(
     // Period label from the reported duration ("5h", "7d") when present —
     // the two windows of one bucket share limitId/limitName, so the
     // duration is what distinguishes them. Never an assumed plan name.
-    label: label ?? (window.windowDurationMins !== undefined ? localizer.formatDuration(window.windowDurationMins * 60_000) : window.limitName ?? window.limitId),
+    label:
+      label ??
+      (window.windowDurationMins !== undefined
+        ? localizer.formatDuration(window.windowDurationMins * 60_000)
+        : (window.limitName ?? window.limitId)),
     remainingPct,
     usedPct,
     hasBar,
@@ -246,7 +255,10 @@ export function mostRestrictive(windows: readonly WindowView[]): WindowView | un
 }
 
 /** Format the local stats section lines (recorded values + estimate). */
-function buildLocalLines(local: LocalUsageResult, localizer: Localizer): { lines: StatLine[]; hasData: boolean } {
+function buildLocalLines(
+  local: LocalUsageResult,
+  localizer: Localizer,
+): { lines: StatLine[]; hasData: boolean } {
   if (!local.ok) return { lines: [], hasData: false };
   const d = local.data;
   if (!d.hasData) return { lines: [], hasData: false };
@@ -364,7 +376,9 @@ export function buildCompactView(input: ViewInput): CompactView {
       // dropped before the command hint.
       const candidates = [noReset];
       if (worst.resetShort !== localizer.t("resetUnavailableShort")) {
-        candidates.unshift(localizer.tf("compactQuota", { label: worst.label, pct, reset: worst.resetShort }));
+        candidates.unshift(
+          localizer.tf("compactQuota", { label: worst.label, pct, reset: worst.resetShort }),
+        );
       }
       // With the hint first for each base, then without: [withReset+hint,
       // noReset+hint, withReset, noReset] (or the last two when the window
@@ -440,13 +454,21 @@ export function buildDialogView(input: ViewInput & { retrievedAt?: number }): Di
   // 3) Official dashboards (links only; the plugin never fetches them).
   sections.push({
     heading: localizer.t("dashboardsHeading"),
-    lines: [localizer.t("dashboardModern"), localizer.t("dashboardCodex"), localizer.t("dashboardApi")],
+    lines: [
+      localizer.t("dashboardModern"),
+      localizer.t("dashboardCodex"),
+      localizer.t("dashboardApi"),
+    ],
   });
 
   return {
     title: localizer.t("detailsTitle"),
     ...(input.retrievedAt !== undefined
-      ? { updatedAt: localizer.tf("updatedAt", { time: localizer.formatDateTime(Math.floor(input.retrievedAt / 1000)) }) }
+      ? {
+          updatedAt: localizer.tf("updatedAt", {
+            time: localizer.formatDateTime(Math.floor(input.retrievedAt / 1000)),
+          }),
+        }
       : {}),
     sections,
   };

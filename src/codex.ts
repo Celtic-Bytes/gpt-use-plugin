@@ -230,7 +230,9 @@ function reasonForStatus(status: number): CodexQuotaReason {
  * next OpenAI model call (see module header). Never throws; resolves with a
  * typed result, and never leaks tokens into the result.
  */
-export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promise<CodexQuotaResult> {
+export async function readCodexQuota(
+  options: CodexQuotaReadOptions = {},
+): Promise<CodexQuotaResult> {
   if (options.enabled !== true) return { ok: false, reason: "disabled" };
   if (options.signal?.aborted) return { ok: false, reason: "network-error" };
   const listCredentials = options.listCredentials;
@@ -260,7 +262,8 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
   const onExternal = (): void => controller.abort();
   const timer = setTimeout(onTimeout, deadlineMs);
   const external = options.signal;
-  if (external !== undefined && !external.aborted) external.addEventListener("abort", onExternal, { once: true });
+  if (external !== undefined && !external.aborted)
+    external.addEventListener("abort", onExternal, { once: true });
 
   try {
     const response = await fetchFn(USAGE_ENDPOINT, {
