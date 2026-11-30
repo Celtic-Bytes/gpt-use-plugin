@@ -95,9 +95,9 @@ test("localizer: translations and template substitution", () => {
   const en = createLocalizer("en");
   const es = createLocalizer("es");
   const fr = createLocalizer("fr");
-  assert.equal(en.t("sidebarTitle"), "Usage");
-  assert.equal(es.t("sidebarTitle"), "Uso");
-  assert.equal(fr.t("sidebarTitle"), "Utilisation");
+  assert.equal(en.t("sidebarTitle"), "ChatGPT quota");
+  assert.equal(es.t("sidebarTitle"), "Cuota de ChatGPT");
+  assert.equal(fr.t("sidebarTitle"), "Quota ChatGPT");
   assert.equal(en.tf("remaining", { pct: 28 }), "28% remaining");
   assert.equal(es.tf("remaining", { pct: 28 }), "28% restante");
   assert.equal(fr.tf("remaining", { pct: 28 }), "28% restant");
@@ -159,7 +159,8 @@ test("localizer: catalog keys used by formatters exist in every locale", () => {
     "unknown",
     "resetNow",
     "resetsIn",
-    "resetsAt",
+    "resetUnavailableShort",
+    "resetPassedShort",
     "unitDay",
     "unitHour",
     "unitMinute",

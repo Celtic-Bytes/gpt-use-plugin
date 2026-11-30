@@ -32,15 +32,15 @@ export const SUPPORTED_LOCALES: readonly Locale[] = ["en", "es", "fr"];
 const en = {
   // General
   title: "OpenAI usage",
-  sidebarTitle: "Usage",
+  sidebarTitle: "ChatGPT quota",
   detailsTitle: "OpenAI usage details",
   updatedAt: "Updated {time}",
   command: "/openai-use",
-  commandDescription: "Show OpenAI usage: local stats and optional Codex quota",
+  commandDescription: "Show OpenAI usage: local stats and optional ChatGPT quota",
   // Local OpenCode-recorded section
   localHeading: "Local OpenAI usage · last 30 days",
   localScopeNote:
-    "Recorded by the connected OpenCode server; may include multiple credentials. Estimates, not official billing.",
+    "Recorded by the connected OpenCode server; may include multiple credentials. Estimates, not official billing, and not a remaining quota.",
   tokenInput: "Input",
   tokenOutput: "Output",
   tokenReasoning: "Reasoning",
@@ -48,26 +48,37 @@ const en = {
   tokenCacheWrite: "Cache write",
   costEstimate: "Estimated cost",
   noLocalData: "No recorded OpenAI usage in the last 30 days.",
-  // Codex section (local, separately signed-in CLI account)
-  codexHeading: "Local Codex account",
+  localLoading: "Reading local usage from OpenCode…",
+  // ChatGPT quota section (the OpenCode-stored ChatGPT login)
+  codexHeading: "ChatGPT account",
   codexNote:
-    "Signed in separately in the local Codex CLI; it may differ from this OpenCode connection.",
+    "Live quota of the ChatGPT login stored in OpenCode (Codex sign-in method).",
   remaining: "{pct}% remaining",
   used: "{pct}% used",
   unknown: "unknown",
   resetNow: "any moment",
   resetUnavailable: "Reset time unavailable",
+  /** Concise inline variant for the sidebar metadata line and the compact
+   * summary (no absolute time). */
+  resetUnavailableShort: "reset time unavailable",
   resetPassed: "Reported reset passed",
+  /** Concise inline variant for the sidebar metadata line and the compact
+   * summary (no absolute time). */
+  resetPassedShort: "reported reset passed",
   resetsIn: "resets in {duration}",
-  resetsAt: "resets at {time}",
-  windowLabel: "{label}",
-  warningLow: "Low remaining: {label} has {pct}% left.",
-  noQuotaData: "No quota data reported by the Codex account.",
-  reasonDisabled: "Codex quota is disabled. Enable it with the plugin option codexQuota: true.",
-  reasonExecutableUnavailable: "The Codex CLI was not found on PATH.",
-  reasonNotChatgpt: "The local Codex CLI is not signed in with a ChatGPT account.",
-  reasonFailed: "The Codex quota read failed; any previous snapshot was cleared.",
-  quotaUnavailable: "No quota data available.",
+  noQuotaData: "The ChatGPT account reported no quota windows.",
+  reasonDisabled: "ChatGPT quota is disabled. Enable it with the plugin option codexQuota: true.",
+  reasonNoCompatibleCredential:
+    "No compatible ChatGPT login found. In /connect, sign in to OpenAI with a Codex method (browser or headless) using the ChatGPT account you want to track.",
+  reasonAuthFailed:
+    "The ChatGPT login token was rejected or has expired. Send a message with an OpenAI model so OpenCode can renew it, or reconnect in /connect.",
+  reasonAccessDenied: "Access to the quota endpoint was denied (HTTP 403).",
+  reasonRateLimited: "The quota endpoint is rate-limiting requests (HTTP 429).",
+  reasonHttpError: "The quota endpoint returned an unexpected HTTP error.",
+  reasonTimeout: "The quota request timed out.",
+  reasonNetworkError: "Network error while reading the quota.",
+  reasonInvalidResponse: "The quota endpoint returned an unrecognized response.",
+  quotaUnavailable: "Quota unavailable",
   // Errors
   errorStats: "Couldn't read local usage from OpenCode.",
   // Official dashboards (links, never fetched by the plugin)
@@ -75,11 +86,9 @@ const en = {
   dashboardModern: "ChatGPT usage (modern sign-in): https://chatgpt.com/settings/usage",
   dashboardCodex: "Codex usage: https://chatgpt.com/codex/settings/usage",
   dashboardApi: "API usage and billing: https://platform.openai.com/usage",
-  // Compact one-line summary
+  // Compact one-line summary (quota only; local stats are never substituted)
   compactQuota: "{label}: {pct}% left · {reset}",
   compactQuotaNoReset: "{label}: {pct}% left",
-  compactLocal: "{cost} est. · {input} in / {output} out",
-  compactNone: "No OpenAI usage data",
   // Duration units (never a calendar month: durations come from minute
   // windows and countdowns, so only day/hour/minute/second units exist)
   unitDay: "d",
@@ -153,14 +162,14 @@ export function resolveLocale(
 
 const es: Record<CatalogKey, string> = {
   title: "Uso de OpenAI",
-  sidebarTitle: "Uso",
+  sidebarTitle: "Cuota de ChatGPT",
   detailsTitle: "Detalles del uso de OpenAI",
   updatedAt: "Actualizado {time}",
   command: "/openai-use",
-  commandDescription: "Mostrar el uso de OpenAI: estadísticas locales y cuota opcional de Codex",
+  commandDescription: "Mostrar el uso de OpenAI: estadísticas locales y cuota opcional de ChatGPT",
   localHeading: "Uso local de OpenAI · últimos 30 días",
   localScopeNote:
-    "Registrado por el servidor de OpenCode conectado; puede incluir varias credenciales. Estimaciones, no facturación oficial.",
+    "Registrado por el servidor de OpenCode conectado; puede incluir varias credenciales. Estimaciones, no facturación oficial y no la cuota restante.",
   tokenInput: "Entrada",
   tokenOutput: "Salida",
   tokenReasoning: "Razonamiento",
@@ -168,25 +177,36 @@ const es: Record<CatalogKey, string> = {
   tokenCacheWrite: "Escritura de caché",
   costEstimate: "Coste estimado",
   noLocalData: "Sin uso de OpenAI registrado en los últimos 30 días.",
-  codexHeading: "Cuenta local de Codex",
+  localLoading: "Leyendo el uso local de OpenCode…",
+  codexHeading: "Cuenta de ChatGPT",
   codexNote:
-    "Iniciada por separado en el Codex CLI local; puede diferir de esta conexión de OpenCode.",
+    "Cuota en directo del inicio de sesión de ChatGPT guardado en OpenCode (método Codex).",
   remaining: "{pct}% restante",
   used: "{pct}% usado",
   unknown: "desconocido",
   resetNow: "en cualquier momento",
   resetUnavailable: "Hora de reinicio no disponible",
+  /** Variante concisa para la línea de metadatos y el resumen compacto
+   * (sin hora absoluta). */
+  resetUnavailableShort: "hora de reinicio no disponible",
   resetPassed: "El reinicio informado ya pasó",
+  /** Variante concisa para la línea de metadatos y el resumen compacto
+   * (sin hora absoluta). */
+  resetPassedShort: "reinicio informado ya pasó",
   resetsIn: "se reinicia en {duration}",
-  resetsAt: "se reinicia a las {time}",
-  windowLabel: "{label}",
-  warningLow: "Restante bajo: {label} tiene {pct}% restante.",
-  noQuotaData: "La cuenta de Codex no informa de datos de cuota.",
-  reasonDisabled: "La cuota de Codex está desactivada. Actívala con la opción del plugin codexQuota: true.",
-  reasonExecutableUnavailable: "No se encontró el Codex CLI en PATH.",
-  reasonNotChatgpt: "El Codex CLI local no ha iniciado sesión con una cuenta de ChatGPT.",
-  reasonFailed: "La lectura de la cuota de Codex falló; se descartó cualquier instantánea anterior.",
-  quotaUnavailable: "No hay datos de cuota disponibles.",
+  noQuotaData: "La cuenta de ChatGPT no informa de ventanas de cuota.",
+  reasonDisabled: "La cuota de ChatGPT está desactivada. Actívala con la opción del plugin codexQuota: true.",
+  reasonNoCompatibleCredential:
+    "No se encontró un inicio de sesión de ChatGPT compatible. En /connect, inicia sesión en OpenAI con un método Codex (navegador o headless) usando la cuenta de ChatGPT que quieres seguir.",
+  reasonAuthFailed:
+    "El token del inicio de sesión de ChatGPT fue rechazado o ha caducado. Envía un mensaje con un modelo de OpenAI para que OpenCode lo renueve, o vuelve a conectar en /connect.",
+  reasonAccessDenied: "Se denegó el acceso al endpoint de cuota (HTTP 403).",
+  reasonRateLimited: "El endpoint de cuota está limitando las peticiones (HTTP 429).",
+  reasonHttpError: "El endpoint de cuota devolvió un error HTTP inesperado.",
+  reasonTimeout: "La petición de cuota superó el tiempo límite.",
+  reasonNetworkError: "Error de red al leer la cuota.",
+  reasonInvalidResponse: "El endpoint de cuota devolvió una respuesta no reconocida.",
+  quotaUnavailable: "Cuota no disponible",
   errorStats: "No se pudo leer el uso local desde OpenCode.",
   dashboardsHeading: "Paneles oficiales",
   dashboardModern: "Uso de ChatGPT (inicio de sesión moderno): https://chatgpt.com/settings/usage",
@@ -194,8 +214,6 @@ const es: Record<CatalogKey, string> = {
   dashboardApi: "Uso y facturación de la API: https://platform.openai.com/usage",
   compactQuota: "{label}: {pct}% restante · {reset}",
   compactQuotaNoReset: "{label}: {pct}% restante",
-  compactLocal: "{cost} est. · {input} ent. / {output} sal.",
-  compactNone: "Sin datos de uso de OpenAI",
   unitDay: "d",
   unitHour: "h",
   unitMinute: "min",
@@ -204,14 +222,14 @@ const es: Record<CatalogKey, string> = {
 
 const fr: Record<CatalogKey, string> = {
   title: "Utilisation d'OpenAI",
-  sidebarTitle: "Utilisation",
+  sidebarTitle: "Quota ChatGPT",
   detailsTitle: "Détails de l'utilisation d'OpenAI",
   updatedAt: "Actualisé {time}",
   command: "/openai-use",
-  commandDescription: "Afficher l'utilisation d'OpenAI : statistiques locales et quota Codex optionnel",
+  commandDescription: "Afficher l'utilisation d'OpenAI : statistiques locales et quota ChatGPT optionnel",
   localHeading: "Utilisation locale d'OpenAI · 30 derniers jours",
   localScopeNote:
-    "Enregistrée par le serveur OpenCode connecté ; peut inclure plusieurs identifiants. Estimations, pas une facturation officielle.",
+    "Enregistrée par le serveur OpenCode connecté ; peut inclure plusieurs identifiants. Estimations, pas une facturation officielle et non le quota restant.",
   tokenInput: "Entrée",
   tokenOutput: "Sortie",
   tokenReasoning: "Raisonnement",
@@ -219,25 +237,36 @@ const fr: Record<CatalogKey, string> = {
   tokenCacheWrite: "Écriture du cache",
   costEstimate: "Coût estimé",
   noLocalData: "Aucune utilisation d'OpenAI enregistrée au cours des 30 derniers jours.",
-  codexHeading: "Compte Codex local",
+  localLoading: "Lecture de l'utilisation locale depuis OpenCode…",
+  codexHeading: "Compte ChatGPT",
   codexNote:
-    "Connecté séparément dans le Codex CLI local ; peut différer de cette connexion OpenCode.",
+    "Quota en direct de la connexion ChatGPT stockée dans OpenCode (méthode Codex).",
   remaining: "{pct}% restant",
   used: "{pct}% utilisé",
   unknown: "inconnu",
   resetNow: "à tout moment",
   resetUnavailable: "Heure de réinitialisation indisponible",
+  /** Variante concise pour la ligne de métadonnées et le résumé compact
+   * (sans heure absolue). */
+  resetUnavailableShort: "heure de réinitialisation indisponible",
   resetPassed: "Réinitialisation indiquée dépassée",
+  /** Variante concise pour la ligne de métadonnées et le résumé compact
+   * (sans heure absolue). */
+  resetPassedShort: "réinitialisation indiquée dépassée",
   resetsIn: "réinitialisation dans {duration}",
-  resetsAt: "réinitialisation à {time}",
-  windowLabel: "{label}",
-  warningLow: "Reste faible : {label} a {pct}% restant.",
-  noQuotaData: "Le compte Codex ne renvoie aucune donnée de quota.",
-  reasonDisabled: "Le quota Codex est désactivé. Activez-le avec l'option du plugin codexQuota : true.",
-  reasonExecutableUnavailable: "Le Codex CLI n'a pas été trouvé dans PATH.",
-  reasonNotChatgpt: "Le Codex CLI local n'est pas connecté avec un compte ChatGPT.",
-  reasonFailed: "La lecture du quota Codex a échoué ; toute instantanée précédente a été effacée.",
-  quotaUnavailable: "Aucune donnée de quota disponible.",
+  noQuotaData: "Le compte ChatGPT ne renvoie aucune fenêtre de quota.",
+  reasonDisabled: "Le quota ChatGPT est désactivé. Activez-le avec l'option du plugin codexQuota : true.",
+  reasonNoCompatibleCredential:
+    "Aucune connexion ChatGPT compatible trouvée. Dans /connect, connectez-vous à OpenAI avec une méthode Codex (navigateur ou headless) en utilisant le compte ChatGPT à suivre.",
+  reasonAuthFailed:
+    "Le jeton de connexion ChatGPT a été rejeté ou a expiré. Envoyez un message avec un modèle OpenAI pour que OpenCode le renouvelle, ou reconnectez-vous dans /connect.",
+  reasonAccessDenied: "Accès au point d'entrée du quota refusé (HTTP 403).",
+  reasonRateLimited: "Le point d'entrée du quota limite les requêtes (HTTP 429).",
+  reasonHttpError: "Le point d'entrée du quota a renvoyé une erreur HTTP inattendue.",
+  reasonTimeout: "La requête de quota a dépassé le délai.",
+  reasonNetworkError: "Erreur réseau pendant la lecture du quota.",
+  reasonInvalidResponse: "Le point d'entrée du quota a renvoyé une réponse non reconnue.",
+  quotaUnavailable: "Quota indisponible",
   errorStats: "Impossible de lire l'utilisation locale depuis OpenCode.",
   dashboardsHeading: "Tableaux de bord officiels",
   dashboardModern: "Utilisation de ChatGPT (connexion moderne) : https://chatgpt.com/settings/usage",
@@ -245,8 +274,6 @@ const fr: Record<CatalogKey, string> = {
   dashboardApi: "Utilisation et facturation de l'API : https://platform.openai.com/usage",
   compactQuota: "{label} : {pct}% restant · {reset}",
   compactQuotaNoReset: "{label} : {pct}% restant",
-  compactLocal: "{cost} est. · {input} ent. / {output} sort.",
-  compactNone: "Aucune donnée d'utilisation OpenAI",
   unitDay: "j",
   unitHour: "h",
   unitMinute: "min",

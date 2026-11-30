@@ -1,649 +1,380 @@
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
 import { test } from "node:test";
+import type { CredentialEntry } from "@opencode/client";
 import {
-  CODEX_CLIENT_INFO,
-  MAX_LINE_BYTES,
-  MAX_TOTAL_BYTES,
-  buildCodexEnv,
-  parseRateLimitsPayload,
+  DEFAULT_DEADLINE_MS,
+  MAX_RESPONSE_BYTES,
+  USAGE_ENDPOINT,
+  USER_AGENT,
+  parseUsagePayload,
   readCodexQuota,
-  type CodexChildLike,
+  resolveQuotaCredential,
   type CodexQuotaReadOptions,
-  type CodexSpawnOptions,
+  type CodexQuotaResult,
 } from "../src/codex.ts";
 
-const NOW = 1_700_000_000_000;
+const NOW = 1_750_000_000_000;
+const ACCESS_TOKEN = "access-token-secret-do-not-leak";
+const ACCOUNT_ID = "acct_123";
 
-/** Scripted fake for the Codex app-server child (test-only; never a real request). */
-function makeFakeChild() {
-  const sent: string[] = [];
-  const killedWith: NodeJS.Signals[] = [];
-  let destroyed = 0;
-  let spawnInfo: { command: string; args: readonly string[]; options: CodexSpawnOptions } | undefined;
-  const listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
-  const emit = (target: string, event: string, ...args: unknown[]): void => {
-    for (const cb of listeners[`${target}:${event}`] ?? []) cb(...args);
-  };
-  const attach = (target: string, event: string, cb: unknown): void => {
-    (listeners[`${target}:${event}`] ??= []).push(cb as (...args: unknown[]) => void);
-  };
-  const child: CodexChildLike = {
-    stdin: {
-      write(chunk: string) {
-        sent.push(chunk);
-        return true;
-      },
-      on: (_event, cb) => attach("stdin", "error", cb),
-      destroy() {
-        destroyed += 1;
-      },
-    },
-    stdout: {
-      on: (event, cb) => attach("stdout", event, cb),
-      destroy() {
-        destroyed += 1;
-      },
-    },
-    stderr: {
-      on: (event, cb) => attach("stderr", event, cb),
-      destroy() {
-        destroyed += 1;
-      },
-    },
-    kill(signal) {
-      killedWith.push(signal ?? "SIGTERM");
-      return true;
-    },
-    on: (event, cb) => attach("child", event, cb),
-  };
-  const spawn = (_command: string, args: readonly string[], options: CodexSpawnOptions) => {
-    spawnInfo = { command: _command, args, options };
-    return child;
-  };
+type OAuthValue = Extract<CredentialEntry["value"], { type: "oauth" }>;
+
+/** Build the default OAuth value (test-only; the branded IDs are plain strings). */
+function oauthValue(overrides: Partial<OAuthValue> = {}): OAuthValue {
   return {
-    child,
-    spawn,
-    sent,
-    killedWith,
-    get destroyedCount() {
-      return destroyed;
-    },
-    get spawnInfo() {
-      return spawnInfo;
-    },
-    emitLine(msg: unknown): void {
-      const text = typeof msg === "string" ? msg : JSON.stringify(msg);
-      emit("stdout", "data", text + "\n");
-    },
-    emitData(text: string): void {
-      emit("stdout", "data", text);
-    },
-    emitExit(): void {
-      emit("child", "exit", null, null);
-    },
-    emitError(code?: string): void {
-      emit("child", "error", Object.assign(new Error("fake spawn error"), code ? { code } : {}));
-    },
-    emitStdinError(): void {
-      emit("stdin", "error", new Error("EPIPE"));
-    },
+    type: "oauth",
+    methodID: "chatgpt-browser" as never,
+    refresh: "refresh-token-secret-do-not-leak",
+    access: ACCESS_TOKEN,
+    expires: NOW + 3_600_000,
+    metadata: { accountID: ACCOUNT_ID },
+    ...overrides,
   };
 }
 
-type Fake = ReturnType<typeof makeFakeChild>;
-
-function baseOptions(fake: Fake): CodexQuotaReadOptions {
+/** Build a stored-credential entry (test-only; the branded IDs are plain strings). */
+function entry(overrides: {
+  integrationID?: string;
+  active?: boolean;
+  value?: CredentialEntry["value"];
+} = {}): CredentialEntry {
   return {
-    enabled: true,
-    spawn: fake.spawn,
-    env: {},
-    now: () => NOW,
-    deadlineMs: 2000,
+    id: "cred_test" as never,
+    integrationID: (overrides.integrationID ?? "openai") as never,
+    label: "OpenAI",
+    active: overrides.active ?? true,
+    value: overrides.value ?? oauthValue(),
   };
 }
 
-/** Drive the full happy sequence and return the pending result. */
-function driveHappy(fake: Fake, opts: CodexQuotaReadOptions = baseOptions(fake)) {
-  const promise = readCodexQuota(opts);
-  fake.emitLine({ id: 1, result: { platformFamily: "linux", platformOs: "linux" } });
-  fake.emitLine({
-    id: 2,
-    result: { account: { type: "chatgpt", email: "user@example.com", planType: "pro" }, requiresOpenaiAuth: true },
+/** Window payload shorthand (wham/usage shape). */
+function win(used_percent: unknown, limit_window_seconds: unknown, reset_at: unknown): unknown {
+  return { used_percent, limit_window_seconds, reset_at };
+}
+
+/** Scripted fake fetch that records every call (test-only; never a real request). */
+function fakeFetch(responder: (url: string, init: RequestInit | undefined) => Response | Promise<Response>) {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const fn = (async (url: string, init?: RequestInit): Promise<Response> => {
+    calls.push({ url, init });
+    return responder(url, init);
+  }) as unknown as typeof fetch;
+  return { fn, calls };
+}
+
+function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
-  fake.emitLine({
-    id: 3,
-    result: {
-      rateLimits: {
-        limitId: "codex",
-        limitName: null,
-        primary: { usedPercent: 25, windowDurationMins: 15, resetsAt: 1730947200 },
-        secondary: null,
-        rateLimitReachedType: null,
-      },
-      rateLimitsByLimitId: {
-        codex: { limitId: "codex", limitName: null, primary: { usedPercent: 25, windowDurationMins: 15, resetsAt: 1730947200 } },
-        codex_other: { limitId: "codex_other", limitName: "codex_other", primary: { usedPercent: 42, windowDurationMins: 60, resetsAt: 1730950800 } },
-      },
-      rateLimitResetCredits: {
-        availableCount: 2,
-        credits: [{ id: "RateLimitResetCredit_1", title: "Rate-limit reset", expiresAt: 1784246400 }],
-      },
+}
+
+function read(options: Partial<CodexQuotaReadOptions> = {}): Promise<CodexQuotaResult> {
+  return readCodexQuota({ enabled: true, now: () => NOW, ...options });
+}
+
+// ---- resolveQuotaCredential (pure) ----------------------------------------
+
+test("resolveQuotaCredential: empty list yields no credential", () => {
+  assert.equal(resolveQuotaCredential([]), undefined);
+});
+
+test("resolveQuotaCredential: only openai oauth entries with a usable accountID qualify", () => {
+  const list = [
+    entry({ integrationID: "anthropic" }),
+    entry({ value: { type: "key" as const, key: "sk-x" } }),
+    entry({ value: oauthValue({ metadata: undefined }) }),
+    entry({ value: oauthValue({ metadata: { accountID: 42 } }) }),
+    entry({ value: oauthValue({ metadata: { accountID: "   " } }) }),
+    entry({ value: oauthValue({ access: "" }) }),
+  ];
+  assert.equal(resolveQuotaCredential(list), undefined);
+});
+
+test("resolveQuotaCredential: active credential is preferred", () => {
+  const inactive = entry({ active: false, value: oauthValue({ access: "other" }) });
+  const found = resolveQuotaCredential([inactive, entry({ active: true })]);
+  assert.deepEqual(found, { access: ACCESS_TOKEN, accountID: ACCOUNT_ID });
+});
+
+test("resolveQuotaCredential: a stored non-active credential still works", () => {
+  const found = resolveQuotaCredential([entry({ active: false })]);
+  assert.deepEqual(found, { access: ACCESS_TOKEN, accountID: ACCOUNT_ID });
+});
+
+test("resolveQuotaCredential: accountID is trimmed, never leaked with padding", () => {
+  const c = entry({ value: oauthValue({ metadata: { accountID: ` ${ACCOUNT_ID} ` } }) });
+  assert.deepEqual(resolveQuotaCredential([c]), { access: ACCESS_TOKEN, accountID: ACCOUNT_ID });
+});
+
+// ---- parseUsagePayload (pure) ---------------------------------------------
+
+test("parseUsagePayload: two-window payload maps both windows by duration", () => {
+  const out = parseUsagePayload({
+    plan_type: "plus",
+    rate_limit: {
+      allowed: true,
+      primary_window: win(42.5, 18000, 1_750_000_900),
+      secondary_window: win(12, 604800, 1_750_600_000),
     },
   });
-  return promise;
-}
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0], { limitId: "main", role: "primary", usedPercent: 42.5, windowDurationMins: 300, resetsAt: 1_750_000_900 });
+  assert.deepEqual(out[1], { limitId: "main", role: "secondary", usedPercent: 12, windowDurationMins: 10080, resetsAt: 1_750_600_000 });
+});
 
-function sentMessages(fake: Fake) {
-  return fake.sent.map((line) => JSON.parse(line.trim()) as Record<string, any>);
-}
+test("parseUsagePayload: single-window plan (secondary null) yields one window", () => {
+  const out = parseUsagePayload({
+    rate_limit: { allowed: true, primary_window: win(9, 604800, 1_750_000_500), secondary_window: null },
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].role, "primary");
+  assert.equal(out[0].windowDurationMins, 10080);
+});
 
-test("happy path: JSONL framing, normalization, and exact method set", async () => {
-  const fake = makeFakeChild();
-  const result = await driveHappy(fake);
+test("parseUsagePayload: a 30-day window is classified by its duration", () => {
+  const out = parseUsagePayload({
+    rate_limit: { primary_window: win(1, 2592000, 1_750_000_000), secondary_window: null },
+  });
+  assert.equal(out[0].windowDurationMins, 43200);
+});
+
+test("parseUsagePayload: window position never identifies the period", () => {
+  // Team-style shape: the PRIMARY slot holds the weekly window.
+  const out = parseUsagePayload({
+    rate_limit: { primary_window: win(9, 604800, 1_750_000_500), secondary_window: null },
+  });
+  assert.equal(out[0].role, "primary");
+  assert.equal(out[0].windowDurationMins, 10080);
+});
+
+test("parseUsagePayload: used_percent is clamped into [0, 100]", () => {
+  const over = parseUsagePayload({ rate_limit: { primary_window: win(120, 18000, 1) } });
+  const under = parseUsagePayload({ rate_limit: { primary_window: win(-5, 18000, 1) } });
+  assert.equal(over[0].usedPercent, 100);
+  assert.equal(under[0].usedPercent, 0);
+});
+
+test("parseUsagePayload: missing or non-numeric fields stay unknown, never coerced", () => {
+  const out = parseUsagePayload({
+    rate_limit: { primary_window: win(null, null, null), secondary_window: win("x", -1, "soon") },
+  });
+  assert.equal(out.length, 2);
+  assert.equal(out[0].usedPercent, null);
+  assert.equal(out[0].windowDurationMins, undefined);
+  assert.equal(out[0].resetsAt, undefined);
+  assert.equal(out[1].usedPercent, null);
+  assert.equal(out[1].windowDurationMins, undefined);
+  assert.equal(out[1].resetsAt, undefined);
+});
+
+test("parseUsagePayload: model-specific caps and code-review limits are not surfaced", () => {
+  const out = parseUsagePayload({
+    rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null },
+    additional_rate_limits: [{ id: "spark", title: "Spark 5-hour", primary_window: win(50, 18000, 2) }],
+    code_review_rate_limit: { primary_window: win(30, 18000, 3) },
+  });
+  assert.equal(out.length, 1);
+});
+
+test("parseUsagePayload: no recognizable window yields an empty list", () => {
+  assert.deepEqual(parseUsagePayload(null), []);
+  assert.deepEqual(parseUsagePayload("x"), []);
+  assert.deepEqual(parseUsagePayload({}), []);
+  assert.deepEqual(parseUsagePayload({ rate_limit: null }), []);
+  assert.deepEqual(parseUsagePayload({ rate_limit: {} }), []);
+  assert.deepEqual(parseUsagePayload({ rate_limit: { primary_window: null, secondary_window: null } }), []);
+});
+
+// ---- readCodexQuota: gating and credentials --------------------------------
+
+test("read: disabled when enabled is not exactly true", async () => {
+  assert.deepEqual(await read({ enabled: false }), { ok: false, reason: "disabled" });
+});
+
+test("read: no credential seam fails closed without fetching", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  assert.deepEqual(await read({ fetch: fn }), { ok: false, reason: "no-compatible-credential" });
+  assert.equal(calls.length, 0);
+});
+
+test("read: a credential list failure is a network error", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  const result = await read({ fetch: fn, listCredentials: async () => {
+    throw new Error("rpc down");
+  } });
+  assert.deepEqual(result, { ok: false, reason: "network-error" });
+  assert.equal(calls.length, 0);
+});
+
+test("read: no compatible stored credential", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  const result = await read({ fetch: fn, listCredentials: async () => [entry({ integrationID: "anthropic" })] });
+  assert.deepEqual(result, { ok: false, reason: "no-compatible-credential" });
+  assert.equal(calls.length, 0);
+});
+
+// ---- readCodexQuota: success path ------------------------------------------
+
+test("read: 200 with two windows produces a fresh ChatGPT-account snapshot", async () => {
+  const { fn, calls } = fakeFetch(() =>
+    json({
+      plan_type: "plus",
+      rate_limit: {
+        primary_window: win(42.5, 18000, 1_750_000_900),
+        secondary_window: win(12, 604800, 1_750_600_000),
+      },
+    }),
+  );
+  const result = await read({ fetch: fn, listCredentials: async () => [entry()] });
   assert.equal(result.ok, true);
   if (!result.ok) throw new Error("unreachable");
-  assert.equal(result.data.label, "Local Codex account");
+  assert.equal(result.data.label, "ChatGPT account");
   assert.equal(result.data.retrievedAt, NOW);
   assert.equal(result.data.windows.length, 2);
-  assert.deepEqual(result.data.windows[0], {
-    limitId: "codex",
-    role: "primary",
-    usedPercent: 25,
-    windowDurationMins: 15,
-    resetsAt: 1730947200,
-  });
-  assert.deepEqual(result.data.windows[1], {
-    limitId: "codex_other",
-    role: "primary",
-    limitName: "codex_other",
-    usedPercent: 42,
-    windowDurationMins: 60,
-    resetsAt: 1730950800,
-  });
+  assert.equal(result.data.windows[0].usedPercent, 42.5);
+  assert.equal(result.data.windows[1].windowDurationMins, 10080);
+  assert.equal(calls.length, 1);
+});
 
-  // No secrets or user details leak into the result.
-  const json = JSON.stringify(result);
-  assert.ok(!json.includes("user@example.com"));
-  assert.ok(!json.includes("planType"));
-  assert.ok(!json.includes("RateLimitResetCredit"));
+test("read: sends the official headers and refuses redirections", async () => {
+  const { fn, calls } = fakeFetch(() => json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }));
+  await read({ fetch: fn, listCredentials: async () => [entry()] });
+  const { url, init } = calls[0];
+  assert.equal(url, USAGE_ENDPOINT);
+  assert.equal(init?.method, "GET");
+  assert.equal(init?.redirect, "error");
+  const headers = init?.headers as Record<string, string>;
+  assert.equal(headers.authorization, `Bearer ${ACCESS_TOKEN}`);
+  assert.equal(headers["chatgpt-account-id"], ACCOUNT_ID);
+  assert.equal(headers["user-agent"], USER_AGENT);
+  assert.equal(headers.accept, "application/json");
+});
 
-  // Only the documented methods are ever sent; no inference/login/threads.
-  const messages = sentMessages(fake);
-  assert.deepEqual(
-    messages.map((m) => m.method),
-    ["initialize", "initialized", "account/read", "account/rateLimits/read"],
+test("read: tokens never appear in the result", async () => {
+  const { fn } = fakeFetch(() => json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }));
+  const result = await read({ fetch: fn, listCredentials: async () => [entry()] });
+  const serialized = JSON.stringify(result);
+  assert.ok(!serialized.includes(ACCESS_TOKEN), "access token leaked into the result");
+  assert.ok(!serialized.includes("refresh-token-secret"), "refresh token leaked into the result");
+});
+
+// ---- readCodexQuota: HTTP failures -----------------------------------------
+
+test("read: 401 is auth-failed with exactly one request (no refresh, no retry)", async () => {
+  const { fn, calls } = fakeFetch(() => json({ error: "unauthorized" }, 401));
+  const result = await read({ fetch: fn, listCredentials: async () => [entry()] });
+  assert.deepEqual(result, { ok: false, reason: "auth-failed" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, USAGE_ENDPOINT);
+  assert.equal(calls[0].init?.method, "GET"); // never a POST to a token endpoint
+});
+
+test("read: 403 is access-denied", async () => {
+  const { fn } = fakeFetch(() => json({}, 403));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "access-denied" });
+});
+
+test("read: 429 is rate-limited", async () => {
+  const { fn } = fakeFetch(() => json({}, 429));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "rate-limited" });
+});
+
+test("read: any other non-2xx is http-error", async () => {
+  const { fn } = fakeFetch(() => json({}, 500));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "http-error" });
+});
+
+test("read: a redirect response is refused and reported as http-error", async () => {
+  const { fn } = fakeFetch(() => json({}, 302));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "http-error" });
+});
+
+// ---- readCodexQuota: response guards ----------------------------------------
+
+test("read: non-JSON content type is invalid-response", async () => {
+  const { fn } = fakeFetch(() => new Response("<html>challenge</html>", { status: 200, headers: { "content-type": "text/html" } }));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "invalid-response" });
+});
+
+test("read: an oversized content-length is refused before reading the body", async () => {
+  const { fn } = fakeFetch(() =>
+    new Response("", { status: 200, headers: { "content-type": "application/json", "content-length": String(MAX_RESPONSE_BYTES + 1) } }),
   );
-  assert.deepEqual(messages[0].id, 1);
-  assert.deepEqual(messages[0].params.clientInfo, { ...CODEX_CLIENT_INFO });
-  // Exact documented shapes: `initialized` is sent with `params: {}` as in
-  // the docs examples; no-param methods omit `params` entirely.
-  assert.deepEqual(messages[1], { method: "initialized", params: {} });
-  assert.deepEqual(messages[2], { method: "account/read", id: 2, params: { refreshToken: false } });
-  assert.deepEqual(messages[3], { method: "account/rateLimits/read", id: 3 });
-
-  // Cleanup: child killed, all three streams destroyed.
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-  assert.ok(fake.destroyedCount >= 3);
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "invalid-response" });
 });
 
-test("happy path: spawn uses fixed command/args, no shell, user home cwd, allowlisted env", async () => {
-  const fake = makeFakeChild();
-  await driveHappy(fake, {
-    ...baseOptions(fake),
-    env: {
-      PATH: "/usr/bin",
-      HOME: "/root",
-      CODEX_HOME: "/root/.codex",
-      LANG: "es_ES.UTF-8",
-      OPENAI_API_KEY: "sk-test-must-not-leak",
-      CODEX_BACKEND_URL: "http://evil.example",
-    },
+test("read: an oversized body is refused after reading", async () => {
+  const body = JSON.stringify({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null, pad: "x".repeat(MAX_RESPONSE_BYTES) } });
+  const { fn } = fakeFetch(() => new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "invalid-response" });
+});
+
+test("read: malformed JSON is invalid-response", async () => {
+  const { fn } = fakeFetch(() => new Response("{nope", { status: 200, headers: { "content-type": "application/json" } }));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "invalid-response" });
+});
+
+test("read: JSON without recognizable windows is invalid-response", async () => {
+  const { fn } = fakeFetch(() => json({ credits: { has_credits: false } }));
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "invalid-response" });
+});
+
+// ---- readCodexQuota: transport failures -------------------------------------
+
+test("read: a transport failure is network-error", async () => {
+  const { fn } = fakeFetch(() => {
+    throw new TypeError("fetch failed");
   });
-  const info = fake.spawnInfo;
-  assert.ok(info, "spawn must be called");
-  assert.equal(info.command, "codex");
-  assert.deepEqual([...info.args], ["app-server", "--listen", "stdio://"]);
-  assert.equal(info.options.cwd, homedir());
-  assert.deepEqual(info.options.stdio, ["pipe", "pipe", "pipe"]);
-  const env = info.options.env;
-  assert.equal(env.PATH, "/usr/bin");
-  assert.equal(env.HOME, "/root");
-  assert.equal(env.CODEX_HOME, "/root/.codex");
-  assert.equal(env.LANG, "es_ES.UTF-8");
-  assert.ok(!("OPENAI_API_KEY" in env), "credential env must not be copied");
-  assert.ok(!("CODEX_BACKEND_URL" in env), "arbitrary backend URL env must not be copied");
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()] }), { ok: false, reason: "network-error" });
 });
 
-test("disabled: no spawn happens when the option is not exactly true", async () => {
-  const cases: unknown[] = [undefined, false, "true", 1];
-  for (const enabled of cases) {
-    const fake = makeFakeChild();
-    const result = await readCodexQuota({ ...baseOptions(fake), enabled: enabled as boolean | undefined });
-    assert.deepEqual(result, { ok: false, reason: "disabled" });
-    assert.equal(fake.spawnInfo, undefined);
-    assert.equal(fake.sent.length, 0);
-  }
-});
-
-test("spawn failure: ENOENT reports executable-unavailable and cleans up", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  setImmediate(() => fake.emitError("ENOENT"));
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "executable-unavailable" });
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-  assert.ok(fake.destroyedCount >= 3);
-});
-
-test("not chatgpt: apiKey account stops before rateLimits/read", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine({ id: 2, result: { account: { type: "apiKey" }, requiresOpenaiAuth: true } });
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "not-chatgpt" });
-  assert.deepEqual(
-    sentMessages(fake).map((m) => m.method),
-    ["initialize", "initialized", "account/read"],
-  );
-});
-
-test("not chatgpt: null account (never signed in) reports not-chatgpt", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine({ id: 2, result: { account: null, requiresOpenaiAuth: true } });
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "not-chatgpt" });
-});
-
-test("no quota data: empty rateLimits result reports no-quota-data", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine({ id: 2, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
-  fake.emitLine({ id: 3, result: {} });
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "no-quota-data" });
-});
-
-test("deadline: silence fails closed and kills the child", async () => {
-  const fake = makeFakeChild();
-  const started = Date.now();
-  const result = await readCodexQuota({ ...baseOptions(fake), deadlineMs: 60 });
-  const elapsed = Date.now() - started;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(elapsed < 2000, `should fail fast, took ${elapsed}ms`);
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-  assert.ok(fake.destroyedCount >= 3);
-});
-
-test("response error fails closed", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ id: 1, error: { code: -32600, message: "Not initialized" } });
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-});
-
-test("server-initiated request fails closed (we never answer it)", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine({ method: "item/permissions/requestApproval", id: 99, params: {} });
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(!fake.sent.some((line) => line.includes("requestApproval")));
-});
-
-test("unsolicited notifications are ignored", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine({ method: "account/updated", params: { authMode: "chatgpt", planType: null } });
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex" } } });
-  fake.emitLine({ id: 2, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
-  fake.emitLine({ id: 3, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 10, windowDurationMins: 5, resetsAt: 1730947200 } } } });
-  const result = await promise;
-  assert.equal(result.ok, true);
-});
-
-test("invalid JSON lines are skipped safely", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitLine("this is not json");
-  fake.emitLine("{broken");
-  fake.emitLine({ id: 1, result: {} });
-  fake.emitLine("log noise line");
-  fake.emitLine({ id: 2, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
-  fake.emitLine({ id: 3, result: { rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent: 1, resetsAt: 1730947200 } } } } });
-  const result = await promise;
-  assert.equal(result.ok, true);
-});
-
-test("bounds: an oversized single line fails closed", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitData("x".repeat(MAX_LINE_BYTES + 1) + "\n");
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-});
-
-test("bounds: cumulative stdout over the cap fails closed", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  const chunk = "a".repeat(1024) + "\n";
-  for (let i = 0; i < Math.ceil(MAX_TOTAL_BYTES / 1025) + 2; i++) {
-    fake.emitData(chunk);
-  }
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-});
-
-test("bounds: a line split across chunks reassembles before parsing", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  fake.emitData('{"id":1,"res');
-  fake.emitData('ult":{"ok":true}}\n');
-  fake.emitLine({ id: 2, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
-  fake.emitLine({ id: 3, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 3, resetsAt: 1730947200 } } } });
-  const result = await promise;
-  assert.equal(result.ok, true);
-});
-
-test("stdin EPIPE fails closed and cleans up", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  setImmediate(() => fake.emitStdinError());
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(fake.killedWith.includes("SIGKILL"));
-});
-
-test("early exit before completion fails closed", async () => {
-  const fake = makeFakeChild();
-  const promise = readCodexQuota(baseOptions(fake));
-  setImmediate(() => fake.emitExit());
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-});
-
-test("pre-aborted signal fails without spawning", async () => {
+test("read: an already-aborted signal fails before any request", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
   const controller = new AbortController();
   controller.abort();
-  const fake = makeFakeChild();
-  const result = await readCodexQuota({ ...baseOptions(fake), signal: controller.signal });
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.equal(fake.spawnInfo, undefined);
+  assert.deepEqual(
+    await read({ fetch: fn, listCredentials: async () => [entry()], signal: controller.signal }),
+    { ok: false, reason: "network-error" },
+  );
+  assert.equal(calls.length, 0);
 });
 
-test("abort during the read fails and cleans up", async () => {
-  const fake = makeFakeChild();
+test("read: the deadline produces timeout, not network-error", async () => {
+  const { fn } = fakeFetch((_url, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) {
+        reject(new Error("aborted"));
+        return;
+      }
+      signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }),
+  );
+  assert.deepEqual(await read({ fetch: fn, listCredentials: async () => [entry()], deadlineMs: 50 }), { ok: false, reason: "timeout" });
+});
+
+test("read: an external abort mid-flight is network-error, not timeout", async () => {
+  const { fn } = fakeFetch((_url, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) {
+        reject(new Error("aborted"));
+        return;
+      }
+      signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }),
+  );
   const controller = new AbortController();
-  const promise = readCodexQuota({ ...baseOptions(fake), signal: controller.signal });
-  fake.emitLine({ id: 1, result: {} });
-  setImmediate(() => controller.abort());
-  const result = await promise;
-  assert.deepEqual(result, { ok: false, reason: "failed" });
-  assert.ok(fake.killedWith.includes("SIGKILL"));
+  const pending = read({ fetch: fn, listCredentials: async () => [entry()], deadlineMs: DEFAULT_DEADLINE_MS, signal: controller.signal });
+  setTimeout(() => controller.abort(), 20);
+  assert.deepEqual(await pending, { ok: false, reason: "network-error" });
 });
 
-test("windows: codex.exe without shell and Windows env allowlist", async () => {
-  const fake = makeFakeChild();
-  await driveHappy(fake, {
-    ...baseOptions(fake),
-    platform: "win32",
-    env: {
-      Path: "C:\\Program Files\\nodejs",
-      USERPROFILE: "C:\\Users\\dev",
-      APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
-      LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
-      SystemRoot: "C:\\Windows",
-      OPENAI_API_KEY: "sk-test-must-not-leak",
-    },
-  });
-  const info = fake.spawnInfo;
-  assert.ok(info);
-  assert.equal(info.command, "codex.exe");
-  assert.equal(info.options.env.Path, "C:\\Program Files\\nodejs");
-  assert.equal(info.options.env.USERPROFILE, "C:\\Users\\dev");
-  assert.equal(info.options.env.SystemRoot, "C:\\Windows");
-  assert.ok(!("OPENAI_API_KEY" in info.options.env));
-  assert.ok(!("XDG_CONFIG_HOME" in info.options.env));
-});
-
-test("buildCodexEnv: POSIX allowlist keeps only allowed names", () => {
-  const out = buildCodexEnv(
-    {
-      PATH: "/bin",
-      HOME: "/root",
-      XDG_CONFIG_HOME: "/root/.config",
-      XDG_DATA_HOME: "/root/.local/share",
-      XDG_STATE_HOME: "/root/.local/state",
-      XDG_CACHE_HOME: "/root/.cache",
-      XDG_RUNTIME_DIR: "/run/user/1000",
-      CODEX_HOME: "/root/.codex",
-      LANG: "fr_FR.UTF-8",
-      LC_ALL: "fr_FR.UTF-8",
-      LC_MESSAGES: "fr_FR.UTF-8",
-      OPENAI_API_KEY: "sk-nope",
-      CODEX_BACKEND_URL: "http://nope",
-      AWS_SECRET_ACCESS_KEY: "nope",
-    },
-    "linux",
-  );
-  assert.deepEqual(Object.keys(out).sort(), [
-    "CODEX_HOME",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_MESSAGES",
-    "PATH",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_RUNTIME_DIR",
-    "XDG_STATE_HOME",
-  ]);
-});
-
-test("parseRateLimitsPayload: prefers the multi-bucket map (no duplicate fallback)", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimits: { limitId: "codex", primary: { usedPercent: 1, resetsAt: 10 } },
-    rateLimitsByLimitId: {
-      codex: { limitId: "codex", primary: { usedPercent: 25, resetsAt: 11 } },
-      extra: { limitId: "extra", primary: { usedPercent: 50, resetsAt: 12 } },
-    },
-  });
-  assert.deepEqual(
-    windows.map((w) => w.limitId),
-    ["codex", "extra"],
-  );
-  assert.equal(windows[0].usedPercent, 25);
-});
-
-test("parseRateLimitsPayload: falls back to the single-bucket view when the map is absent", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 30, resetsAt: 1730947200 } },
-  });
-  assert.equal(windows.length, 1);
-  assert.equal(windows[0].limitId, "codex");
-  assert.equal(windows[0].usedPercent, 100);
-  assert.equal(windows[0].windowDurationMins, 30);
-});
-
-test("parseRateLimitsPayload: 100 used stays 100 (display derives 0 remaining)", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 15, resetsAt: 1730947200 } },
-  });
-  assert.equal(windows[0].usedPercent, 100);
-});
-
-test("parseRateLimitsPayload: unknown values stay unknown, never fabricated", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimitsByLimitId: {
-      a: { limitId: "a", primary: { usedPercent: Number.NaN, windowDurationMins: -5, resetsAt: "soon" } },
-      b: { limitId: "b", primary: { usedPercent: 150 } },
-      c: { limitId: "c", primary: {} },
-      d: { limitId: "d", primary: { usedPercent: null, windowDurationMins: 60, resetsAt: 1730947200 } },
-    },
-  });
-  // a: all unusable -> dropped. b: usedPercent out of range -> null but the
-  // bucket is unusable without any other field -> dropped. c: empty -> dropped.
-  // d: usedPercent unknown (null) but a real window/reset is retained.
-  assert.equal(windows.length, 1);
-  assert.equal(windows[0].limitId, "d");
-  assert.equal(windows[0].usedPercent, null);
-  assert.equal(windows[0].windowDurationMins, 60);
-  assert.equal(windows[0].resetsAt, 1730947200);
-});
-
-test("parseRateLimitsPayload: unsafe limit ids are sanitized and bounded", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimitsByLimitId: {
-      "weird!! id": { limitId: "weird!! id", primary: { usedPercent: 1, resetsAt: 1 } },
-      "\u001b[31mansi\u001b[0m": { limitId: "\u001b[31mansi\u001b[0m", primary: { usedPercent: 2, resetsAt: 2 } },
-    },
-  });
-  assert.deepEqual(
-    windows.map((w) => w.limitId),
-    ["weirdid", "31mansi0m"],
-  );
-  for (const w of windows) {
-    assert.match(w.limitId, /^[A-Za-z0-9_-]{1,32}$/);
-  }
-});
-
-test("parseRateLimitsPayload: duplicate sanitized ids get unique stable suffixes", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimitsByLimitId: {
-      "a!!": { limitId: "a", primary: { usedPercent: 1, resetsAt: 1 } },
-      "a??": { limitId: "a", primary: { usedPercent: 2, resetsAt: 2 } },
-    },
-  });
-  assert.deepEqual(
-    windows.map((w) => w.limitId),
-    ["a", "a-2"],
-  );
-});
-
-test("parseRateLimitsPayload: row count is bounded", () => {
-  const map: Record<string, unknown> = {};
-  for (let i = 0; i < 20; i++) {
-    map[`b${i}`] = { limitId: `b${i}`, primary: { usedPercent: i, resetsAt: i + 1 } };
-  }
-  const windows = parseRateLimitsPayload({ rateLimitsByLimitId: map });
-  assert.ok(windows.length <= 8);
-});
-
-// ---------------------------------------------------------------- regression:
-// The published payload emits `primary` AND `secondary` on the SAME bucket
-// (https://developers.openai.com/codex/app-server, "6) Rate limits
-// (ChatGPT)"): the 5h window plus the weekly window. A normalizer that reads
-// only `.primary` silently drops the weekly window.
-
-test("parseRateLimitsPayload: same-bucket primary+secondary yields both windows (regression)", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimits: {
-      limitId: "codex",
-      primary: { usedPercent: 72, windowDurationMins: 300 },
-      secondary: { usedPercent: 29, windowDurationMins: 10080 },
-    },
-  });
-  assert.equal(windows.length, 2);
-  assert.deepEqual(
-    windows.map((w) => [w.limitId, w.role, w.usedPercent, w.windowDurationMins]),
-    [
-      ["codex", "primary", 72, 300],
-      ["codex", "secondary", 29, 10080],
-    ],
-  );
-});
-
-test("parseRateLimitsPayload: published shape keeps both roles on one bucket (no map/single duplication)", () => {
-  const bucket = {
-    limitId: "codex",
-    limitName: null,
-    primary: { usedPercent: 72, windowDurationMins: 300, resetsAt: 1730947200 },
-    secondary: { usedPercent: 29, windowDurationMins: 10080, resetsAt: 1730950800 },
-  };
-  const windows = parseRateLimitsPayload({
-    rateLimits: bucket,
-    rateLimitsByLimitId: { codex: bucket },
-  });
-  assert.equal(windows.length, 2, "multi-bucket view preferred; the single view must not duplicate it");
-  assert.deepEqual(
-    windows.map((w) => [w.limitId, w.role, w.usedPercent, w.windowDurationMins, w.resetsAt]),
-    [
-      ["codex", "primary", 72, 300, 1730947200],
-      ["codex", "secondary", 29, 10080, 1730950800],
-    ],
-  );
-});
-
-test("parseRateLimitsPayload: secondary-only bucket (primary null) keeps the secondary window", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimitsByLimitId: {
-      codex: { limitId: "codex", primary: null, secondary: { usedPercent: 10, windowDurationMins: 10080 } },
-    },
-  });
-  assert.equal(windows.length, 1);
-  assert.deepEqual([windows[0].limitId, windows[0].role, windows[0].usedPercent], ["codex", "secondary", 10]);
-});
-
-test("parseRateLimitsPayload: multi-bucket preferred only when usable; unusable map falls back to single view", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimits: { limitId: "codex", primary: { usedPercent: 40, windowDurationMins: 300 } },
-    rateLimitsByLimitId: {
-      codex: { limitId: "codex", primary: {}, secondary: null },
-    },
-  });
-  assert.equal(windows.length, 1);
-  assert.deepEqual([windows[0].limitId, windows[0].role, windows[0].usedPercent], ["codex", "primary", 40]);
-});
-
-test("parseRateLimitsPayload: window identity is stable per bucket+role", () => {
-  const payload = {
-    rateLimitsByLimitId: {
-      codex: { limitId: "codex", primary: { usedPercent: 1, windowDurationMins: 300 }, secondary: { usedPercent: 2, windowDurationMins: 10080 } },
-      other: { limitId: "other", primary: { usedPercent: 3, windowDurationMins: 60 } },
-    },
-  };
-  const first = parseRateLimitsPayload(payload).map((w) => `${w.limitId}:${w.role}`);
-  const second = parseRateLimitsPayload(payload).map((w) => `${w.limitId}:${w.role}`);
-  assert.deepEqual(first, ["codex:primary", "codex:secondary", "other:primary"]);
-  assert.deepEqual(first, second, "stable across calls");
-});
-
-test("parseRateLimitsPayload: cap counts both roles per bucket; no duplicate windows", () => {
-  const map: Record<string, unknown> = {};
-  for (let i = 0; i < 10; i++) {
-    map[`b${i}`] = {
-      limitId: `b${i}`,
-      primary: { usedPercent: i, windowDurationMins: 300 },
-      secondary: { usedPercent: i + 1, windowDurationMins: 10080 },
-    };
-  }
-  const windows = parseRateLimitsPayload({ rateLimitsByLimitId: map });
-  assert.ok(windows.length <= 8);
-  const keys = new Set(windows.map((w) => `${w.limitId}:${w.role}`));
-  assert.equal(keys.size, windows.length, "no duplicate windows");
-});
-
-test("parseRateLimitsPayload: unknown per sub-window stays null, never coerced to 0", () => {
-  const windows = parseRateLimitsPayload({
-    rateLimitsByLimitId: {
-      codex: {
-        limitId: "codex",
-        primary: { usedPercent: 0, windowDurationMins: 300 },
-        secondary: { usedPercent: null, windowDurationMins: 10080 },
-      },
-    },
-  });
-  assert.equal(windows.length, 2);
-  assert.equal(windows[0].usedPercent, 0, "a real zero is retained as zero");
-  assert.equal(windows[1].usedPercent, null, "unknown stays unknown");
+test("read: the deadline is bounded and does not leak a timer after success", async () => {
+  const { fn } = fakeFetch(() => json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }));
+  const before = Date.now();
+  const result = await read({ fetch: fn, listCredentials: async () => [entry()], deadlineMs: 5000 });
+  assert.equal(result.ok, true);
+  assert.ok(Date.now() - before < 2000, "the successful read must not wait for the deadline");
 });
