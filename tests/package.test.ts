@@ -11,13 +11,26 @@ function readPackageJson(): Record<string, any> {
   return JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed package-lock.json is loosely typed on purpose
+function readLockfile(): Record<string, any> {
+  return JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+}
+
 it("package.json: ./tui export resolves to an existing src/tui.tsx", () => {
   const pkg = readPackageJson();
   expect(pkg.name).toBe("opencode-openai-use");
-  expect(pkg.version).toBe("0.1.0");
+  // Stable vX.Y.Z release tags must map to a plain version with no leading zeros.
+  expect(pkg.version).toMatch(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
   expect(pkg.type).toBe("module");
   expect(pkg.exports["./tui"]).toBe("./src/tui.tsx");
   expect(existsSync(join(root, "src/tui.tsx"))).toBeTruthy();
+});
+
+it("package-lock.json: version stays coherent with package.json", () => {
+  const pkg = readPackageJson();
+  const lock = readLockfile();
+  expect(lock.version).toBe(pkg.version);
+  expect(lock.packages[""].version).toBe(pkg.version);
 });
 
 it("package.json: only src ships; no prototype or tests in files", () => {

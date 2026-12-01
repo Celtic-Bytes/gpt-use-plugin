@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validation:
+    name: Validate tag and run check gate
+    if: >-
+      github.server_url == 'https://github.com' &&
+      github.repository == 'Celtic-Bytes/gpt-use-plugin' &&
+      github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out the tagged commit with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.x
+          cache: npm
+
+      - name: Validate the tag against the tagged commit
+        run: |
+          set -euo pipefail
+
+          tag_regex='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          leading_zero_regex='^0[0-9]'
+
+          if ! [[ "$TAG" =~ $tag_regex ]]; then
+            echo "::error::Tag '$TAG' does not match vX.Y.Z; refusing to create a release."
+            exit 1
+          fi
+
+          version="${TAG#v}"
+          IFS='.' read -r major minor patch <<<"$version"
+          for part in "$major" "$minor" "$patch"; do
+            if [[ "$part" =~ $leading_zero_regex ]]; then
+              echo "::error::Tag '$TAG' has a leading-zero version component; refusing to create a release."
+              exit 1
+            fi
+          done
+
+          pkg_version="$(node -p "require('./package.json').version")"
+          if [ "$pkg_version" != "$version" ]; then
+            echo "::error::package.json version '$pkg_version' does not match tag '$TAG'; refusing to create a release."
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Tagged commit is not an ancestor of origin/main; refusing to create a release."
+            exit 1
+          fi
+
+          echo "Tag '$TAG' is valid: version '$version' matches package.json and the tagged commit is on origin/main."
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the check gate
+        run: npm run check
+
+  publish:
+    name: Publish release
+    needs: validation
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create the release, keeping any existing one unchanged
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release '$TAG' already exists; leaving it unchanged."
+            exit 0
+          fi
+
+          readme_url="https://github.com/${GH_REPO}/blob/${TAG}/README.md#github-release"
+          notes=$(cat <<EOF
+          Download the **Source code (zip or tar.gz)** archive below, extract it to a permanent
+          folder, and point OpenCode at that folder. Full instructions:
+          [README → Install → GitHub Release](${readme_url}). No build step is needed.
+          EOF
+          )
+
+          gh release create --verify-tag --generate-notes --title "$TAG" --notes "$notes" -- "$TAG"
+          echo "Created release '$TAG'."

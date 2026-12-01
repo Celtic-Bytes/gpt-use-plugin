@@ -30,29 +30,44 @@ The server's usage estimates are separate from ChatGPT quota and billing.
 
 ## Install
 
+The plugin is **not published to npm** and has no build step: OpenCode loads
+the TypeScript source directly from a local folder. Get a copy of the package
+with one of the options below, then [add it to your CLI
+settings](#add-to-cli-settings) with an absolute path.
+
 <a id="install-local-package"></a>
+
+### GitHub Release
+
+1. Open the [releases](https://github.com/Celtic-Bytes/gpt-use-plugin/releases)
+   page and download the **Source code (zip or tar.gz)** archive of the
+   release you want; GitHub generates it automatically from the tagged
+   commit.
+2. Extract the archive to a permanent folder. The extracted folder is the
+   package root: it contains `package.json` and `src/`.
+3. [Add it to your CLI settings](#add-to-cli-settings).
 
 ### Local
 
-The package is not published yet. OpenCode can load it directly from a local
-copy.
-
 1. Clone the [GitHub repository](https://github.com/Celtic-Bytes/gpt-use-plugin)
    or copy the package to a permanent folder.
+2. [Add it to your CLI settings](#add-to-cli-settings).
 
-2. Add it to your CLI settings. OpenCode keeps CLI settings in
-   `~/.config/opencode/cli.json`, or in `$XDG_CONFIG_HOME/opencode/cli.json`
-   when that variable is set. Keep your existing settings and add the
-   `plugins` entry (merge, don't replace):
+### Add to CLI settings
 
-   ```json
-   {
-     "$schema": "https://opencode.ai/v2/cli.json",
-     "plugins": ["/absolute/path/to/opencode-openai-use"]
-   }
-   ```
+OpenCode keeps CLI settings in `~/.config/opencode/cli.json`, or in
+`$XDG_CONFIG_HOME/opencode/cli.json` when that variable is set. Keep your
+existing settings and add the `plugins` entry (merge, don't replace), with
+the absolute path of the folder from the steps above:
 
-   To show ChatGPT quota or choose a language, see [Configure](#configure).
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": ["/absolute/path/to/opencode-openai-use"]
+}
+```
+
+To show ChatGPT quota or choose a language, see [Configure](#configure).
 
 ## Configure
 
@@ -136,8 +151,12 @@ npm test           # vitest run (view model, adapters, i18n, TUI, package)
 
 Use `npm ci` (the repo ships a lockfile) so installs match CI exactly. CI
 runs the same gate — `npm run check` on every push and pull request — via
-`.github/workflows/check.yml`. Development needs Node **>= 26.4.0** (OpenTUI's
-Node runtime uses `node:ffi`); the test scripts pass the required
+`.github/workflows/check.yml`; pushing a stable `vX.Y.Z` tag to the public
+GitHub repository additionally runs the `Release` workflow
+(`.github/workflows/release.yml`), which validates the tag and publishes a
+GitHub release. The maintainer steps are documented in
+[docs/releases.md](docs/releases.md). Development needs Node **>= 26.4.0**
+(OpenTUI's Node runtime uses `node:ffi`); the test scripts pass the required
 `--experimental-ffi` flag themselves, so no shell setup is needed.
 
 Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
