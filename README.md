@@ -1,76 +1,14 @@
 # OpenAI Use for OpenCode
 
-A TUI plugin for OpenCode 2.x that shows your OpenAI usage where you work:
+An OpenCode TUI plugin that shows remaining ChatGPT quota and reset times in
+the session sidebar or above the composer. Quota requires a compatible
+ChatGPT login and is [opt-in](#enable-chatgpt-quota).
 
-- **Sidebar** (`sidebar.content`): a concise "ChatGPT quota" panel: each
-  quota window of your ChatGPT account (when enabled) is one row — the
-  reported period (e.g. `5h`, `7d`), the remaining percentage, a segmented
-  bar, and a single metadata line with the used percentage and the reset
-  countdown. The quota is read live from the main rate-limit bucket of the
-  ChatGPT login stored in OpenCode (the "Codex" sign-in methods). Quota
-  only: when no usable quota exists (disabled, read failed, no data, or all
-  windows unknown) it shows a clear localized **"quota unavailable"** state
-  — local OpenCode-recorded stats are never substituted for the remaining
-  quota.
-- **Compact line** (`session.composer.top`): a one-line summary above the
-  composer whenever the sidebar is not visible for the session: the most
-  restrictive usable quota window, or the localized "quota unavailable"
-  state with the `/openai-use` hint.
-- **`/openai-use` command**: palette and slash command that opens a native
-  details dialog with the quota windows first, then the 30-day local
-  OpenCode-recorded stats (explicitly labeled separate from the quota), and
-  links to the official dashboards.
+Run `/openai-use` for quota details and a separate 30-day summary of the
+OpenAI tokens and estimated costs recorded by the connected OpenCode server.
+The server's usage estimates are separate from ChatGPT quota and billing.
 
-The package is not published. You run it from a local checkout, pointed to by
-an absolute path in your CLI settings.
-
-## Audience
-
-OpenCode users who have a ChatGPT account signed in through OpenCode (the
-"Codex" sign-in methods, `chatgpt-browser` or `chatgpt-headless`) and want
-its quota windows at a glance, and who want the 30-day local
-OpenCode-recorded OpenAI usage (recorded tokens and an estimated cost) in
-the details dialog — clearly separated from the quota.
-
-## What it shows — and what it is not
-
-- **Local usage** is the 30-day total of OpenAI model rows recorded by the
-  **connected OpenCode server** (input/output/reasoning/cache tokens and a
-  USD estimate) — that server may be remote, in which case the number covers
-  what _that_ server recorded, not necessarily this machine. It is an
-  estimate of recorded activity, **not an official bill and not a balance**.
-  If several credentials are used against that server, the number covers all
-  of them together. It is shown **only in the `/openai-use` details dialog**,
-  labeled as separate from the quota, and is **never substituted for the
-  remaining quota**: the sidebar and the compact line show quota only, and
-  when the quota is unavailable they say so instead of showing local numbers.
-- **ChatGPT quota windows** (optional) are read live from the ChatGPT login
-  stored in OpenCode, using the same backend usage endpoint the official
-  Codex CLI polls (`GET chatgpt.com/backend-api/wham/usage`). Windows are
-  **discovered from the response, never assumed**: the `primary` and
-  `secondary` windows of the main bucket are shown (for example the 5h and
-  the weekly window of a ChatGPT plan), each labeled by its reported
-  duration — which period a window is comes from its reported
-  `limit_window_seconds`, not from its position — with their reported
-  percentages and reset times; nothing is invented. Percentages are shown
-  as reported, with at most two decimals: a value that would round to an
-  exact edge is displayed as a strict inequality (`<0.01%`, `>99.99%`)
-  instead of a false 0 or 100, and a **real zero is shown as a real zero**
-  (a reported 0% used reads `0% used`, distinct from an unreported value,
-  which reads "unknown") — the plugin never smooths, rounds up, or
-  otherwise alters the number it was given, and makes no claims about the
-  backend beyond what the response carries. That endpoint is
-  **undocumented** and may change without notice; when it does, the panel
-  degrades to the localized "quota unavailable" state instead of guessing.
-- **Login requirements.** The quota read needs a ChatGPT login whose stored
-  credential carries an account id — that is, one of the "Codex" sign-in
-  methods (`chatgpt-browser` or `chatgpt-headless`). The modern "Sign in
-  with ChatGPT" method stores no account id and its token is rejected by the
-  usage endpoint, so on its own it cannot power the quota panel. The plugin
-  never reads credential files, never handles keys, and never logs in: it
-  only asks OpenCode's own client for the stored connection. There is no
-  SQLite access, no file scraping, no telemetry, and no credentials are
-  stored or displayed by the plugin.
+**Languages:** English, Spanish, and French.
 
 ## Requirements
 
@@ -85,12 +23,16 @@ the details dialog — clearly separated from the quota.
   `chatgpt-headless`), done with the same ChatGPT account whose quota you
   want to see. No Codex CLI, no other tool, no extra dependency.
 
-## Install (local package)
+## Install
 
-1. Get a checkout at a stable path — clone the repository or copy the folder
-   to a location you will keep, for example `~/src/opencode-openai-use`.
+<a id="install-local-package"></a>
 
-   (The package is not published, so there is no npm install step.)
+### Local
+
+The package is not published yet. OpenCode can load it directly from a local
+copy.
+
+1. Clone the repository or copy the package to a permanent folder.
 
 2. Add it to your CLI settings. OpenCode keeps CLI settings in
    `~/.config/opencode/cli.json`, or in `$XDG_CONFIG_HOME/opencode/cli.json`
@@ -102,9 +44,8 @@ the details dialog — clearly separated from the quota.
      "$schema": "https://opencode.ai/v2/cli.json",
      "plugins": [
        {
-         "package": "/home/you/src/opencode-openai-use",
+         "package": "/absolute/path/to/opencode-openai-use",
          "options": {
-           "locale": "es",
            "codexQuota": true
          }
        }
@@ -113,68 +54,25 @@ the details dialog — clearly separated from the quota.
    ```
 
    - `package` must be the **absolute path** to the checkout.
-   - Both options are optional; omit `options` entirely for defaults.
+   - Omit `options` to leave ChatGPT quota disabled.
    - Valid edits reload while the TUI is running; if your panel does not
      appear, run `/reload` and start a session.
 
-3. Authenticate OpenAI in OpenCode itself (the plugin never handles keys):
-   use `/connect` in the TUI (or `opencode auth login openai` in a terminal).
-   API-key entry is OpenCode's native prompt, or an already-configured
-   environment variable on the server process. Username and password, if a
-   method asks for them, are only ever entered on the official OpenAI login
-   page. **Never put an API key in this plugin's options** — there is no
-   option that accepts one. See
-   [Providers](https://opencode.ai/docs/cli/providers#storage).
+### Enable ChatGPT quota
 
-4. If you enabled `codexQuota: true`, make sure OpenCode has a ChatGPT login
-   through a "Codex" sign-in method — one time only:
+Set `codexQuota` to `true` in the plugin options. If OpenCode already has a
+Codex login for the ChatGPT account, no further sign-in is needed. Otherwise,
+run:
 
-   ```sh
-   opencode auth login openai --method chatgpt-browser
-   ```
+```sh
+opencode auth login openai --method chatgpt-browser
+```
 
-   (or `--method chatgpt-headless` for the copy-a-code flow). Use the same
-   ChatGPT account whose quota you want to see. This is OpenCode's own
-   OAuth flow: it opens the official OpenAI login page, OpenCode stores the
-   resulting connection, and nothing else is installed. If you already have
-   such a login (for example from using Codex models in OpenCode), skip this
-   step. Without a compatible login the panel shows the localized "quota
-   unavailable" state, and the `/openai-use` details dialog explains why
-   and points at `/connect`. Your existing "Sign in with ChatGPT"
-   connection keeps working as is; the two connections coexist and you can
-   switch the active one with `opencode auth switch` at any time.
+Use `--method chatgpt-headless` for the copy-a-code flow. Without a compatible
+login, `/openai-use` still shows the recorded usage summary and explains why
+quota is unavailable.
 
-## Use
-
-- **Sidebar**: with enough width (or `session.sidebar: "auto"`), the session
-  sidebar shows the "ChatGPT quota" panel (when enabled): one row per
-  reported window — the period label (e.g. `5h`, `7d`) and the remaining
-  percentage in the row header, a segmented bar, and one metadata line with
-  the used percentage and the reset countdown (a past reset or a missing
-  reset time is said explicitly, without an absolute date; that stays in the
-  details dialog). Severity is shown by the bar and percentage color
-  (ok/warning/low), not by an extra warning line. When the quota is
-  disabled, the read fails, no windows are reported, or every window is
-  unknown, the panel shows a localized "quota unavailable" state — never
-  local stats in place of quota; the failure reason is shown in the
-  `/openai-use` details dialog.
-- **Compact line**: when the sidebar is hidden or too narrow, a one-line
-  summary (most restrictive usable quota window with its concise reset, or
-  the localized "quota unavailable" state) appears above the composer, with
-  `/openai-use` appended whenever the combined line is short enough — the
-  reset clause is dropped before the hint. It is suppressed exactly when the
-  sidebar for that session is visible, so you never see the same data twice.
-- **`/openai-use`** (or search "OpenAI usage" in the command palette): opens
-  the native details dialog immediately — quota windows with resets first,
-  then the local stats (explicitly labeled separate from the quota), and the
-  official dashboard links; Escape closes it. The reads run asynchronously
-  while the dialog is open: the local stats load in the background, and the
-  quota is refreshed only when it is older than 15 seconds (or missing) —
-  the dialog never waits for a read to finish.
-- **Refresh**: the quota read runs an initial load plus a periodic refresh
-  about every 90 seconds while the TUI is active, but only when you opted in
-  with `codexQuota: true`; the local stats read happens only when the details
-  dialog opens. Overlapping reads are deduplicated and never block each other.
+## Configuration
 
 ### Showing the sidebar automatically
 
