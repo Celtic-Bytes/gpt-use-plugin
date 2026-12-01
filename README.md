@@ -32,7 +32,8 @@ The server's usage estimates are separate from ChatGPT quota and billing.
 The package is not published yet. OpenCode can load it directly from a local
 copy.
 
-1. Clone the repository or copy the package to a permanent folder.
+1. Clone the [GitHub repository](https://github.com/Celtic-Bytes/gpt-use-plugin)
+   or copy the package to a permanent folder.
 
 2. Add it to your CLI settings. OpenCode keeps CLI settings in
    `~/.config/opencode/cli.json`, or in `$XDG_CONFIG_HOME/opencode/cli.json`
@@ -42,21 +43,49 @@ copy.
    ```json
    {
      "$schema": "https://opencode.ai/v2/cli.json",
-     "plugins": [
-       {
-         "package": "/absolute/path/to/opencode-openai-use",
-         "options": {
-           "codexQuota": true
-         }
-       }
-     ]
+     "plugins": ["/absolute/path/to/opencode-openai-use"]
    }
    ```
 
-   - `package` must be the **absolute path** to the checkout.
-   - Omit `options` to leave ChatGPT quota disabled.
-   - Valid edits reload while the TUI is running; if your panel does not
-     appear, run `/reload` and start a session.
+   To show ChatGPT quota or choose a language, see [Configure](#configure).
+
+## Configure
+
+Both plugin options are optional. To set them, replace the existing string
+entry in `cli.json` with an object containing the same package path or
+specifier and an `options` object. Keep the rest of the file as is.
+
+| Plugin option | Values                                                                 | Default  | Effect                              |
+| ------------- | ---------------------------------------------------------------------- | -------- | ----------------------------------- |
+| `locale`      | `"auto"`, `"en"`, `"es"`, `"fr"` (or a regional tag such as `"es-MX"`) | `"auto"` | Sets the plugin's display language. |
+| `codexQuota`  | `true` or `false` (booleans)                                           | `false`  | Enables live ChatGPT quota reads.   |
+
+This example sets the plugin to Spanish, enables quota reads, and configures
+the OpenCode sidebar:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    {
+      "package": "/absolute/path/to/opencode-openai-use",
+      "options": {
+        "locale": "es",
+        "codexQuota": true
+      }
+    }
+  ],
+  "session": { "sidebar": "auto" }
+}
+```
+
+### Language detection
+
+Regional tags use their base language (`"es-MX"` uses Spanish). `"auto"` and
+unsupported values use the first applicable environment variable in this order:
+`LC_ALL`, `LC_MESSAGES`, `LANG` (`C` and `POSIX` are skipped). If none is set,
+the plugin uses the runtime locale. An unsupported detected language falls
+back to English.
 
 ### Enable ChatGPT quota
 
@@ -72,50 +101,14 @@ Use `--method chatgpt-headless` for the copy-a-code flow. Without a compatible
 login, `/openai-use` still shows the recorded usage summary and explains why
 quota is unavailable.
 
-## Configuration
+### Sidebar (OpenCode setting)
 
-### Showing the sidebar automatically
-
-The sidebar follows the `session.sidebar` setting (`auto` or `hide`) in
-`cli.json`. To always show it when space permits:
-
-```json
-{
-  "$schema": "https://opencode.ai/v2/cli.json",
-  "session": { "sidebar": "auto" }
-}
-```
-
-You can also toggle it at runtime with the `session.sidebar.toggle` keybind
-(default: `<leader>b`, where `leader` defaults to `ctrl+x`). See
-[CLI settings](https://opencode.ai/docs/cli/config) and
-[keybinds](https://opencode.ai/docs/cli/keybinds).
-
-### Locale selection
-
-Text is localized from built-in catalogs. Current locales: **English (`en`),
-Spanish (`es`), French (`fr`)** — including regional variants such as
-`es-mx` or `fr-fr`, which map to the base catalog.
-
-Selection order:
-
-1. The plugin option `locale`: a BCP-47 tag or base code (e.g.
-   `"locale": "es"`), or `"auto"` (the default when the option is omitted).
-   An explicit but **unsupported** locale (e.g. `"de"`) does not dead-end at
-   English: it falls through to the same detection as `auto`.
-2. POSIX environment: the first **set** of `LC_ALL`, `LC_MESSAGES`, `LANG`
-   (`C`/`POSIX` count as unset).
-3. The runtime's own locale (for example the terminal's `Intl` default).
-4. English, always, as the final fallback — an unsupported effective host
-   language falls back to English immediately; it never cascades to
-   lower-precedence variables.
-
-Note: in OpenCode 2.4.2 the SDK gives TUI plugins no dedicated locale
-channel, so the plugin reads the option and the process environment itself.
-
-To add a translation: copy the `en` catalog object in `src/i18n.ts`, add the
-locale to `SUPPORTED_LOCALES` and to `CATALOGS`, and keep every key — the
-type system enforces parity with English.
+The optional `session.sidebar` setting belongs at the top level of `cli.json`,
+under `session`. Use `"auto"` to show the sidebar when space permits or
+`"hide"` to hide it. When the sidebar is hidden, the plugin shows a compact
+quota line above the composer. To toggle the sidebar in a session, use
+`session.sidebar.toggle` (default: `<leader>b`). See
+[OpenCode CLI settings](https://opencode.ai/docs/cli/config#sessions).
 
 ## Uninstall
 
@@ -147,6 +140,9 @@ Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
 `src/codex.ts` (ChatGPT quota adapter: reads the stored login and calls the
 usage endpoint), `src/i18n.ts` (catalogs and localizer), `src/ids.ts`
 (stable identifiers). Tests live in `tests/`.
+
+To add a translation, copy the `en` catalog in `src/i18n.ts` and register the
+new locale in `SUPPORTED_LOCALES` and `CATALOGS`. Keep every catalog key.
 
 The suite includes TSX integration tests that load the real plugin
 (`src/tui.tsx`) and render its Solid components through OpenTUI's test
