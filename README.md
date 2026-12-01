@@ -22,7 +22,6 @@ This is how it looks:
   <img src="docs/resources/usage-window.png" alt="Usage window triggered by command" width="900">
 </div>
 
-
 > **Compatibility:** OpenCode **2.2.3 or later** (the 2.x line; tested on
 > 2.4.3). OpenCode 1.x is not supported — the plugin API changed between
 > 1.x and 2.x — and 2.0–2.2.2 ship an OpenTUI release older than the one
@@ -33,16 +32,16 @@ This is how it looks:
 ## Requirements
 
 To use this plugin as a user:
+
 - OpenCode **2.2.3 or later** with the TUI (local or remote server; the
   plugin talks to the connected server's session stats).
-- Nothing to build: OpenCode loads the TypeScript/TSX source directly and
-  transpiles it at runtime. No `dist/`, no bundler.
+- Nothing to build: OpenCode runs plugins inside its own runtime and loads
+  the TypeScript/TSX source directly, transpiling it at runtime. No Node.js,
+  no npm, no `node_modules`, no `dist/`, no bundler.
 
 To work in this project as a developer:
+
 - Node **>= 26.4.0** and npm — for development (typecheck and tests).
-  OpenCode also runs npm once to install the git package option
-  ([Install](#install)); loading a local folder does not require
-  `node_modules`.
 
 ## Install
 
@@ -64,11 +63,11 @@ Select one of the following:
 opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.2.0'
 ```
 
-OpenCode fetches the tagged release from the public GitHub repository,
-installs it into its own cache (it runs npm once during the install), and
-adds the `github:...` specifier to your CLI settings — no clone and no folder
-for you to manage. Tested with OpenCode 2.4.3; if your OpenCode does not
-accept the `github:` specifier, use one of the manual options below.
+OpenCode fetches the tagged release with its built-in installer (which needs
+`git` on your system), stores it in its own cache, and adds the `github:...`
+specifier to your CLI settings — no clone and no folder for you to manage.
+Tested with OpenCode 2.4.3; if your OpenCode does not accept the `github:`
+specifier, use one of the manual options below.
 
 <a id="install-local-package"></a>
 
@@ -91,7 +90,7 @@ accept the `github:` specifier, use one of the manual options below.
 ### Step 2. Add to CLI settings
 
 > **Note:**
-> If you installed the plugin using the *Git package* method, you don't need to do this step.
+> If you installed the plugin using the _Git package_ method, you don't need to do this step.
 
 For the manual options above (GitHub Release and Local): OpenCode keeps CLI
 settings in `~/.config/opencode/cli.json`, or in
