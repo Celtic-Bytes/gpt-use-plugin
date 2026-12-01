@@ -4,6 +4,11 @@ An OpenCode TUI plugin that shows remaining ChatGPT quota and reset times in
 the session sidebar or above the composer. Quota requires a compatible
 ChatGPT login and is [opt-in](#enable-chatgpt-quota).
 
+> **Compatibility:** OpenCode **2.2.3 or later** (the 2.x line; tested on
+> 2.4.3). OpenCode 1.x is not supported — the plugin API changed between
+> 1.x and 2.x — and 2.0–2.2.2 ship an OpenTUI release older than the one
+> this plugin requires.
+
 Run `/openai-use` for quota details and a separate 30-day summary of the
 OpenAI tokens and estimated costs recorded by the connected OpenCode server.
 The server's usage estimates are separate from ChatGPT quota and billing.
@@ -12,8 +17,8 @@ The server's usage estimates are separate from ChatGPT quota and billing.
 
 ## Requirements
 
-- OpenCode **2.4.2** with the TUI (local or remote server; the plugin talks
-  to the connected server's session stats).
+- OpenCode **2.2.3 or later** with the TUI (local or remote server; the
+  plugin talks to the connected server's session stats).
 - Nothing to build: OpenCode loads the TypeScript/TSX source directly and
   transpiles it at runtime. No `dist/`, no bundler.
 - Node **>= 26.4.0** and npm — only for development (typecheck and tests).
