@@ -9,7 +9,6 @@ import {
   buildCompactView,
   buildDialogView,
   buildSidebarView,
-  buildView,
   buildWindowView,
   levelFor,
   mostRestrictive,
@@ -64,9 +63,7 @@ function localOk(
   };
 }
 
-function input(
-  overrides: Partial<ViewInput> & { retrievedAt?: number } = {},
-): ViewInput & { retrievedAt?: number } {
+function input(overrides: Partial<ViewInput> = {}): ViewInput {
   const base: ViewInput = {
     local: undefined,
     codex: undefined,
@@ -724,18 +721,22 @@ it("buildDialogView: dialog reuses the formatted used text (no reformatting)", (
   );
 });
 
-it("buildDialogView: updatedAt only when a fresh read exists", () => {
-  const without = buildDialogView(input({ local: localOk() }));
-  expect(without.updatedAt).toBe(undefined);
+it("buildDialogView: updatedAt only for a successful quota snapshot", () => {
+  // A successful snapshot carries its own timestamp.
+  const ok = buildDialogView(input({ codexEnabled: true, codex: codexOk([window()]) }));
+  expect(ok.updatedAt as string).toMatch(/^Updated .+$/);
 
-  const withRead = buildDialogView(input({ local: localOk(), retrievedAt: NOW }));
-  expect(withRead.updatedAt as string).toMatch(/^Updated .+$/);
-});
+  // Still loading (no read yet): no timestamp.
+  const loading = buildDialogView(input({ codexEnabled: true }));
+  expect(loading.updatedAt).toBe(undefined);
 
-it("buildView: returns the sidebar and compact bundle together", () => {
-  const full = buildView(
-    input({ codexEnabled: true, codex: codexOk([window()]), local: localOk() }),
+  // A failed read: no timestamp (a stale one must not survive a failure).
+  const failed = buildDialogView(
+    input({ codexEnabled: true, codex: { ok: false, reason: "http-error" } }),
   );
-  expect(full.sidebar.windows.length === 1).toBeTruthy();
-  expect(full.compact.text.length > 0).toBeTruthy();
+  expect(failed.updatedAt).toBe(undefined);
+
+  // Quota disabled: never a timestamp.
+  const disabled = buildDialogView(input({ codexEnabled: false }));
+  expect(disabled.updatedAt).toBe(undefined);
 });

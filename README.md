@@ -78,7 +78,7 @@ the details dialog — clearly separated from the quota.
   to the connected server's session stats).
 - Nothing to build: OpenCode loads the TypeScript/TSX source directly and
   transpiles it at runtime. No `dist/`, no bundler.
-- Node **>= 22.18** and npm — only for development (typecheck and tests).
+- Node **>= 26.4.0** and npm — only for development (typecheck and tests).
   Loading the plugin does not require `node_modules`.
 - Optional, only if you enable `codexQuota: true`: a ChatGPT login stored in
   OpenCode through one of the "Codex" sign-in methods (`chatgpt-browser` or
@@ -165,10 +165,12 @@ the details dialog — clearly separated from the quota.
   reset clause is dropped before the hint. It is suppressed exactly when the
   sidebar for that session is visible, so you never see the same data twice.
 - **`/openai-use`** (or search "OpenAI usage" in the command palette): opens
-  the native details dialog — quota windows with resets first, then the local
-  stats (explicitly labeled separate from the quota, fetched when the dialog
-  opens), and the official dashboard links. Escape closes it. Quota data
-  older than 15 seconds is refreshed before the dialog opens.
+  the native details dialog immediately — quota windows with resets first,
+  then the local stats (explicitly labeled separate from the quota), and the
+  official dashboard links; Escape closes it. The reads run asynchronously
+  while the dialog is open: the local stats load in the background, and the
+  quota is refreshed only when it is older than 15 seconds (or missing) —
+  the dialog never waits for a read to finish.
 - **Refresh**: the quota read runs an initial load plus a periodic refresh
   about every 90 seconds while the TUI is active, but only when you opted in
   with `codexQuota: true`; the local stats read happens only when the details
@@ -231,16 +233,33 @@ type system enforces parity with English.
 
 ```sh
 cd opencode-openai-use   # your local checkout
-npm install        # dev dependencies only; not needed for loading
+npm ci           # dev dependencies only; not needed for loading
 npm run typecheck  # tsc --noEmit
-npm test           # vitest run (view model, adapters, i18n, package)
+npm test           # vitest run (view model, adapters, i18n, TUI, package)
 ```
+
+Use `npm ci` (the repo ships a lockfile) so installs match CI exactly. CI
+runs the same gate — `npm run check` on every push and pull request — via
+`.github/workflows/check.yml`. Development needs Node **>= 26.4.0** (OpenTUI's
+Node runtime uses `node:ffi`); the test scripts pass the required
+`--experimental-ffi` flag themselves, so no shell setup is needed.
 
 Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
 (pure presentation model), `src/usage.ts` (session-stats adapter),
 `src/codex.ts` (ChatGPT quota adapter: reads the stored login and calls the
 usage endpoint), `src/i18n.ts` (catalogs and localizer), `src/ids.ts`
 (stable identifiers). Tests live in `tests/`.
+
+The suite includes TSX integration tests that load the real plugin
+(`src/tui.tsx`) and render its Solid components through OpenTUI's test
+renderer. Only the host boundaries are stubbed there — the keymap-layer
+callback, slot registration/disposers, dialog callbacks, a minimal theme,
+and the SDK client (credential listing and session stats) — so the
+plugin's own state, view model, and JSX run as production code with no real
+network, account, or credentials. That verifies behavior against the
+documented host interfaces; it is not a substitute for running the plugin
+inside a live OpenCode TUI. `npm run test:coverage` measures `src/`,
+including `src/tui.tsx`.
 
 ## Scripts
 
@@ -249,12 +268,12 @@ build step: OpenCode loads the TypeScript source directly.
 
 | Script                  | What it does                                                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `npm run typecheck`     | Type-checks `src/` and `tests/` with `tsc --noEmit`.                                                                    |
+| `npm run typecheck`     | Type-checks `src/`, `tests/`, and the Vitest config with `tsc --noEmit`.                                                |
 | `npm run lint`          | Lints the project with ESLint and the TypeScript rules. Fails on errors; warnings are reported but do not fail the run. |
-| `npm run lint:fix`      | Like `lint`, but applies safe automatic fixes first (e.g. unused variables).                                            |
+| `npm run lint:fix`      | Like `lint`, but first applies ESLint's auto-fixable rules; issues without an autofix still fail the run as before.     |
 | `npm run format`        | Formats all sources, tests, and docs in place with Prettier.                                                            |
 | `npm run format:check`  | Checks formatting without changing files; fails if anything is unformatted.                                             |
-| `npm test`              | Runs the unit test suite (Vitest) once and exits.                                                                       |
+| `npm test`              | Runs the test suite (Vitest, unit + TSX integration) once and exits.                                                    |
 | `npm run test:watch`    | Runs Vitest in watch mode while you edit.                                                                               |
 | `npm run test:coverage` | Runs the suite once and prints a V8 coverage report for `src/`.                                                         |
 | `npm run check`         | The full gate in one command: typecheck + lint + format check + tests.                                                  |

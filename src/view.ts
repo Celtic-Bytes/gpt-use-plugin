@@ -399,7 +399,7 @@ export function buildCompactView(input: ViewInput): CompactView {
 }
 
 /** Build the details dialog content (plain strings; no raw ANSI). */
-export function buildDialogView(input: ViewInput & { retrievedAt?: number }): DialogView {
+export function buildDialogView(input: ViewInput): DialogView {
   const { local, codex, codexEnabled, now, localizer } = input;
   const barWidth = Math.min(24, Math.max(8, Math.round(input.barWidth ?? DEFAULT_BAR_WIDTH)));
   const sections: DialogSection[] = [];
@@ -461,25 +461,19 @@ export function buildDialogView(input: ViewInput & { retrievedAt?: number }): Di
     ],
   });
 
+  // "Updated …" comes from the successful quota snapshot itself: a loading
+  // (no read yet), failed, or disabled state carries no timestamp.
+  const codexResult = input.codex;
+  const updatedAt =
+    input.codexEnabled && codexResult !== undefined && codexResult.ok
+      ? localizer.tf("updatedAt", {
+          time: localizer.formatDateTime(Math.floor(codexResult.data.retrievedAt / 1000)),
+        })
+      : undefined;
+
   return {
     title: localizer.t("detailsTitle"),
-    ...(input.retrievedAt !== undefined
-      ? {
-          updatedAt: localizer.tf("updatedAt", {
-            time: localizer.formatDateTime(Math.floor(input.retrievedAt / 1000)),
-          }),
-        }
-      : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
     sections,
   };
-}
-
-/** Convenience: build the full view bundle used by the TUI. */
-export interface FullView {
-  readonly sidebar: SidebarView;
-  readonly compact: CompactView;
-}
-
-export function buildView(input: ViewInput): FullView {
-  return { sidebar: buildSidebarView(input), compact: buildCompactView(input) };
 }

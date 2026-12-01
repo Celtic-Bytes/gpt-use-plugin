@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import type { CredentialEntry } from "@opencode/client";
 import {
   DEFAULT_DEADLINE_MS,
@@ -477,4 +477,217 @@ it("read: the deadline is bounded and does not leak a timer after success", asyn
   });
   expect(result.ok).toBe(true);
   expect(Date.now() - before < 2000).toBeTruthy();
+});
+
+// ---- readCodexQuota: whole-operation deadline and cancellation -------------
+//
+// These regressions run on deterministic fake timers (no wall-clock
+// tolerance): each starts the read WITHOUT awaiting it, asserts pending vs
+// settled at explicit fake times, and only awaits once settlement is proven
+// — a regression that would hang therefore fails immediately instead of
+// only tripping the suite timeout. Real timers are restored in a finally so
+// an assertion failure cannot leave fake timers behind.
+
+/** A fetch that hangs until its signal aborts (test-only; never a real request). */
+function hangingFetch() {
+  return fakeFetch(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(new Error("aborted"));
+          return;
+        }
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  );
+}
+
+/** Tracks whether a promise settled, without consuming it. */
+function settlement<T>(promise: Promise<T>): { settled: () => boolean } {
+  let done = false;
+  void promise.then(
+    () => {
+      done = true;
+    },
+    () => {
+      done = true;
+    },
+  );
+  return { settled: () => done };
+}
+
+it("read: a pending credential lookup is bounded by the shared deadline (timeout, no fetch)", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  let resolveCredentials!: (entries: readonly CredentialEntry[]) => void;
+  vi.useFakeTimers();
+  try {
+    const pending = read({
+      fetch: fn,
+      deadlineMs: 40,
+      listCredentials: () =>
+        new Promise<readonly CredentialEntry[]>((resolve) => {
+          resolveCredentials = resolve;
+        }),
+    });
+    const state = settlement(pending);
+    await vi.advanceTimersByTimeAsync(39);
+    expect(state.settled()).toBe(false); // in flight just before the deadline
+    expect(calls.length).toBe(0);
+    await vi.advanceTimersByTimeAsync(1); // t=40: the deadline fires
+    expect(state.settled()).toBe(true); // settles at the deadline, not on the hung promise
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "timeout" });
+    // A late credential list must not trigger a request after the deadline.
+    resolveCredentials([entry()]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls.length).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("read: an abort while credentials are pending is network-error and cancels the lookup", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  let resolveCredentials!: (entries: readonly CredentialEntry[]) => void;
+  let seenSignal: AbortSignal | undefined;
+  const controller = new AbortController();
+  vi.useFakeTimers();
+  try {
+    const pending = read({
+      fetch: fn,
+      deadlineMs: 5000,
+      signal: controller.signal,
+      listCredentials: (signal) => {
+        seenSignal = signal;
+        return new Promise<readonly CredentialEntry[]>((resolve) => {
+          resolveCredentials = resolve;
+        });
+      },
+    });
+    const state = settlement(pending);
+    await vi.advanceTimersByTimeAsync(0); // flush: the seam is called, the read is in flight
+    expect(state.settled()).toBe(false);
+    expect(seenSignal).toBeDefined();
+    expect(seenSignal?.aborted).toBe(false);
+    // Abort while the credential lookup is still pending.
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0); // flush: the race settles on the abort
+    expect(state.settled()).toBe(true); // at the abort, not on the hung promise
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "network-error" });
+    // The seam received the shared signal and it aborted with the read.
+    expect(seenSignal?.aborted).toBe(true);
+    // A late credential list must not trigger a request after the abort.
+    resolveCredentials([entry()]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls.length).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("read: one shared budget — a delayed credential consumes part of the deadline", async () => {
+  const { fn, calls } = hangingFetch();
+  vi.useFakeTimers();
+  try {
+    // The credential lookup takes 40ms, consuming part of the 100ms budget;
+    // the request then hangs until the ORIGINAL deadline (no reset).
+    const pending = read({
+      fetch: fn,
+      deadlineMs: 100,
+      listCredentials: () =>
+        new Promise<readonly CredentialEntry[]>((resolve) => {
+          setTimeout(() => resolve([entry()]), 40);
+        }),
+    });
+    const state = settlement(pending);
+    await vi.advanceTimersByTimeAsync(39);
+    expect(state.settled()).toBe(false);
+    expect(calls.length).toBe(0); // no credential yet: no request
+    await vi.advanceTimersByTimeAsync(1); // t=40: the credential arrives, the request starts
+    expect(calls.length).toBe(1);
+    expect(state.settled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(59); // t=99: still inside the shared budget
+    expect(state.settled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); // t=100: the ORIGINAL deadline fires (no reset)
+    expect(state.settled()).toBe(true); // a reset budget would still be in flight at t=100
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "timeout" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("read: a fetch that ignores its signal and resolves late never reads the body", async () => {
+  vi.useFakeTimers();
+  try {
+    const body = JSON.stringify({
+      rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null },
+    });
+    const textSpy = vi.fn(async () => body);
+    const lateResponse = json({
+      rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null },
+    });
+    lateResponse.text = textSpy;
+    const { fn, calls } = fakeFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          // Deliberately ignores the abort signal; resolves long after the deadline.
+          setTimeout(() => resolve(lateResponse), 500);
+        }),
+    );
+    const pending = read({ fetch: fn, deadlineMs: 100, listCredentials: async () => [entry()] });
+    const state = settlement(pending);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(calls.length).toBe(1);
+    expect(state.settled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); // t=100: the deadline fires
+    expect(state.settled()).toBe(true);
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "timeout" });
+    expect(textSpy).not.toHaveBeenCalled();
+    // Even when the late response finally arrives, the guard right after the
+    // fetch await stops the read before the body is touched.
+    await vi.advanceTimersByTimeAsync(400); // t=500: the late response lands
+    expect(textSpy).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("read: a body that resolves late is not encoded or parsed after the deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const body = JSON.stringify({
+      rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null },
+    });
+    const lateBodyResponse = json({
+      rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null },
+    });
+    lateBodyResponse.text = () =>
+      new Promise<string>((resolve) => {
+        // Deliberately ignores the abort signal; resolves long after the deadline.
+        setTimeout(() => resolve(body), 500);
+      });
+    // Spied only after the response is built: constructing a Response with a
+    // string body itself encodes once internally, which must not count.
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, "encode");
+    const { fn } = fakeFetch(() => lateBodyResponse);
+    const pending = read({ fetch: fn, deadlineMs: 100, listCredentials: async () => [entry()] });
+    const state = settlement(pending);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(state.settled()).toBe(false); // the body is still in flight
+    await vi.advanceTimersByTimeAsync(1); // t=100: the deadline fires
+    expect(state.settled()).toBe(true);
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "timeout" });
+    // When the late body finally lands, the guard right after the body await
+    // stops the read before any encoding or parsing happens.
+    await vi.advanceTimersByTimeAsync(400); // t=500: the late body lands
+    expect(encodeSpy).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks(); // the encode spy (created above) must not leak
+    vi.useRealTimers();
+  }
 });

@@ -38,8 +38,6 @@ export const USER_AGENT = "codex-cli";
 export const DEFAULT_DEADLINE_MS = 6000;
 /** Maximum accepted response size, in bytes. */
 export const MAX_RESPONSE_BYTES = 256 * 1024;
-/** Maximum number of windows retained (the main bucket holds two). */
-export const MAX_WINDOWS = 2;
 
 /** Why the quota read did not produce fresh data. */
 export type CodexQuotaReason =
@@ -93,17 +91,6 @@ export interface CodexQuotaSnapshot {
 export type CodexQuotaResult =
   | { readonly ok: true; readonly data: CodexQuotaSnapshot }
   | { readonly ok: false; readonly reason: CodexQuotaReason };
-
-/** Default fallback panel URLs, by sign-in style. Links shown to the user;
- * the plugin never fetches them. */
-export const FALLBACK_DASHBOARD_URLS = Object.freeze({
-  /** Modern "Sign in with ChatGPT". */
-  modern: "https://chatgpt.com/settings/usage",
-  /** Codex sign-in (the one this adapter reads). */
-  codex: "https://chatgpt.com/codex/settings/usage",
-  /** API usage and billing (separate from rate limits). */
-  api: "https://platform.openai.com/usage",
-});
 
 /** The credential fields the quota read needs, nothing else. */
 export interface QuotaCredential {
@@ -190,16 +177,19 @@ export function parseUsagePayload(raw: unknown): CodexQuotaWindow[] {
   if (primary !== undefined) out.push(primary);
   const secondary = normalizeWindow(rl.secondary_window, "secondary");
   if (secondary !== undefined) out.push(secondary);
-  return out.slice(0, MAX_WINDOWS);
+  // The main bucket holds at most these two windows; no further bounding.
+  return out;
 }
 
 export interface CodexQuotaReadOptions {
   /** Must be exactly `true` (plugin option `codexQuota: true`); otherwise the read is disabled. */
   readonly enabled?: boolean;
   /** Injectable credential seam (tests substitute a scripted list); the
-   * TUI wires it to `client.credential.list()`. When absent, no compatible
-   * credential can be found and the read fails closed. */
-  readonly listCredentials?: () => Promise<readonly CredentialEntry[]>;
+   * TUI wires it to `client.credential.list({ signal })`. The shared
+   * {@link AbortSignal} bounds and cancels the lookup within the whole-read
+   * deadline. When absent, no compatible credential can be found and the
+   * read fails closed. No-argument doubles remain valid. */
+  readonly listCredentials?: (signal: AbortSignal) => Promise<readonly CredentialEntry[]>;
   /** Injectable fetch (tests); defaults to the global fetch. */
   readonly fetch?: typeof fetch;
   /** Injectable clock; defaults to `Date.now`. */
@@ -238,21 +228,15 @@ export async function readCodexQuota(
   const listCredentials = options.listCredentials;
   if (listCredentials === undefined) return { ok: false, reason: "no-compatible-credential" };
 
-  let entries: readonly CredentialEntry[];
-  try {
-    entries = await listCredentials();
-  } catch {
-    return { ok: false, reason: "network-error" };
-  }
-  const credential = resolveQuotaCredential(entries);
-  if (credential === undefined) return { ok: false, reason: "no-compatible-credential" };
-
   const fetchFn = options.fetch ?? fetch;
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const now = options.now ?? Date.now;
 
-  // One abort controller for both the deadline and the caller's signal;
-  // flags tell which one fired so the reason stays accurate.
+  // One abort controller bounds the WHOLE read — credential lookup and the
+  // request — from the start, with a single deadline (no reset between
+  // stages). Both the credential seam and the fetch receive this signal, so
+  // a hung or slow credential lookup can no longer run past the deadline or
+  // survive a cancellation.
   const controller = new AbortController();
   let timedOut = false;
   const onTimeout = (): void => {
@@ -265,48 +249,103 @@ export async function readCodexQuota(
   if (external !== undefined && !external.aborted)
     external.addEventListener("abort", onExternal, { once: true });
 
-  try {
-    const response = await fetchFn(USAGE_ENDPOINT, {
-      method: "GET",
-      redirect: "error",
-      signal: controller.signal,
-      headers: {
-        authorization: `Bearer ${credential.access}`,
-        "chatgpt-account-id": credential.accountID,
-        "user-agent": USER_AGENT,
-        accept: "application/json",
-      },
-    });
+  // The single typed mapping for any cancellation (deadline or external).
+  // It reads `timedOut` at settle time, so a lookup or request that rejects
+  // right after the deadline reports "timeout", not "network-error".
+  const cancelled = (): CodexQuotaResult => ({
+    ok: false,
+    reason: timedOut ? "timeout" : "network-error",
+  });
 
-    if (response.status < 200 || response.status >= 300) {
-      return { ok: false, reason: reasonForStatus(response.status) };
-    }
-    const contentType = response.headers.get("content-type") ?? "";
-    if (!/json/i.test(contentType)) return { ok: false, reason: "invalid-response" };
-    const contentLength = Number(response.headers.get("content-length") ?? "");
-    if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-      return { ok: false, reason: "invalid-response" };
-    }
-    const text = await response.text();
-    if (new TextEncoder().encode(text).length > MAX_RESPONSE_BYTES) {
-      return { ok: false, reason: "invalid-response" };
-    }
-    let payload: unknown;
+  // The async work: credential lookup, then the single GET, with all the
+  // response guards. It re-checks the shared signal after EVERY await — the
+  // credential list, the response, and the body — so a late result never
+  // advances past a cancellation (a late fetch must not have its body read,
+  // a late body must not be encoded or parsed). One outer guard maps every
+  // failure — a rejecting lookup, a transport failure (DNS, TLS, refused
+  // connection, redirected request, an abort landing on fetch or the body
+  // read), or an unexpected runtime error — to a typed reason; this never
+  // throws.
+  const operation = (async (): Promise<CodexQuotaResult> => {
     try {
-      payload = JSON.parse(text);
+      const entries = await listCredentials(controller.signal);
+      // Cancelled while the lookup was in flight: settle now; a late
+      // credential list must not advance into a request.
+      if (controller.signal.aborted) return cancelled();
+
+      const credential = resolveQuotaCredential(entries);
+      if (credential === undefined) return { ok: false, reason: "no-compatible-credential" };
+
+      const response = await fetchFn(USAGE_ENDPOINT, {
+        method: "GET",
+        redirect: "error",
+        signal: controller.signal,
+        headers: {
+          authorization: `Bearer ${credential.access}`,
+          "chatgpt-account-id": credential.accountID,
+          "user-agent": USER_AGENT,
+          accept: "application/json",
+        },
+      });
+      // A late response must not be inspected after a cancellation.
+      if (controller.signal.aborted) return cancelled();
+
+      if (response.status < 200 || response.status >= 300) {
+        return { ok: false, reason: reasonForStatus(response.status) };
+      }
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!/json/i.test(contentType)) return { ok: false, reason: "invalid-response" };
+      const contentLength = Number(response.headers.get("content-length") ?? "");
+      if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
+        return { ok: false, reason: "invalid-response" };
+      }
+      const text = await response.text();
+      // A late body must not be encoded or parsed after a cancellation.
+      if (controller.signal.aborted) return cancelled();
+
+      if (new TextEncoder().encode(text).length > MAX_RESPONSE_BYTES) {
+        return { ok: false, reason: "invalid-response" };
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        return { ok: false, reason: "invalid-response" };
+      }
+      const windows = parseUsagePayload(payload);
+      if (windows.length === 0) return { ok: false, reason: "invalid-response" };
+      // The deadline may have fired while the body was being read; a late
+      // success must not be presented as a fresh read.
+      if (controller.signal.aborted) return cancelled();
+      return { ok: true, data: { label: "ChatGPT account", windows, retrievedAt: now() } };
     } catch {
-      return { ok: false, reason: "invalid-response" };
+      return cancelled();
     }
-    const windows = parseUsagePayload(payload);
-    if (windows.length === 0) return { ok: false, reason: "invalid-response" };
-    return { ok: true, data: { label: "ChatGPT account", windows, retrievedAt: now() } };
-  } catch {
-    // Timeout, external abort, or a transport-level failure (DNS, TLS,
-    // refused connection, redirected request). The caller discards results
-    // after an external abort, so the reason only needs to be honest.
-    return { ok: false, reason: timedOut ? "timeout" : "network-error" };
+  })();
+
+  // A single typed cancellation: resolves the moment the shared signal
+  // aborts (deadline or external), so the read settles at cancellation even
+  // if the work never settles or ignores its signal. The named listener is
+  // removed on every terminal path by the finally below.
+  let settleCancellation!: (result: CodexQuotaResult) => void;
+  const onCancellation = (): void => settleCancellation(cancelled());
+  const cancellation = new Promise<CodexQuotaResult>((resolve) => {
+    settleCancellation = resolve;
+    if (controller.signal.aborted) {
+      resolve(cancelled());
+      return;
+    }
+    controller.signal.addEventListener("abort", onCancellation, { once: true });
+  });
+
+  try {
+    // One race: whichever of the work and the typed cancellation settles
+    // first decides the result. The work never throws (every failure maps to
+    // a typed reason), so the race always settles.
+    return await Promise.race([operation, cancellation]);
   } finally {
     clearTimeout(timer);
+    controller.signal.removeEventListener("abort", onCancellation);
     if (external !== undefined) external.removeEventListener("abort", onExternal);
   }
 }

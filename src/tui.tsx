@@ -22,9 +22,10 @@
  * plus a ~90s periodic refresh; local stats are fetched only when the
  * details dialog opens. Both reads are deduplicated, isolated, and
  * AbortController-bounded (the stats call also gets its own timeout
- * bound); the quota success timestamp is set only by a successful quota
- * read and cleared on failure — the stats read never touches it and never
- * delays quota visibility. No prompts or model calls are ever sent. All
+ * bound); the quota's freshness timestamp is the successful snapshot's own
+ * timestamp (a failed or not-yet-read state carries none) — the stats read
+ * never touches it and never delays quota visibility. No prompts or model
+ * calls are ever sent. All
  * displayed text comes from catalogs; no raw ANSI and no raw error text in
  * the view state.
  *
@@ -51,10 +52,9 @@ import { COMMAND_NAME, PLUGIN_ID } from "./ids.ts";
 const REFRESH_INTERVAL_MS = 90_000;
 /** /openai-use forces a refresh when data is older than this. */
 const STALE_MS = 15_000;
-/** Fixed deadline for a quota read. */
-const CODEX_DEADLINE_MS = 6_000;
 /** Fixed deadline for the stats call (bounded independently of the shared
- * AbortController so a hung server cannot hold a refresh open). */
+ * AbortController so a hung server cannot hold a refresh open). The quota
+ * read uses the adapter's own DEFAULT_DEADLINE_MS (the same 6000 ms). */
 const STATS_DEADLINE_MS = 10_000;
 
 export default Plugin.define({
@@ -68,9 +68,14 @@ export default Plugin.define({
     // ---- shared reactive view state (one per setup; widgets never fetch)
     const [local, setLocal] = createSignal<LocalUsageResult | undefined>(undefined);
     const [codex, setCodex] = createSignal<CodexQuotaResult | undefined>(undefined);
-    // Freshness of the QUOTA read: set only by a successful Codex read and
-    // cleared on a failed one. The local stats read never touches it.
-    const [retrievedAt, setRetrievedAt] = createSignal<number | undefined>(undefined);
+    // Freshness of the QUOTA read is the successful snapshot's own
+    // timestamp: an initial or failed read carries none, so a stale
+    // "Updated …" line can never survive a failure. The local stats read
+    // never touches it.
+    const quotaRetrievedAt = (): number | undefined => {
+      const c = codex();
+      return c !== undefined && c.ok ? c.data.retrievedAt : undefined;
+    };
 
     // ---- sidebar-mount sentinels (scoped by sessionID from official slots)
     const [sidebarSessions, setSidebarSessions] = createSignal<Set<string>>(new Set());
@@ -103,26 +108,26 @@ export default Plugin.define({
     async function refreshQuota(force: boolean): Promise<void> {
       if (!codexEnabled) return; // quota reads happen only for opt-in
       if (quotaInFlight) return; // no overlapping calls
-      if (!force && Date.now() - (retrievedAt() ?? 0) < REFRESH_INTERVAL_MS * 0.8) return; // dedupe
+      const fresh = quotaRetrievedAt();
+      if (!force && fresh !== undefined && Date.now() - fresh < REFRESH_INTERVAL_MS * 0.8) return; // dedupe
       quotaInFlight = true;
       const controller = new AbortController();
       quotaActive = controller;
       try {
+        // The adapter applies its own whole-read deadline
+        // (DEFAULT_DEADLINE_MS); the controller's signal cancels the
+        // credential lookup and the request together.
         const result = await readCodexQuota({
           enabled: true,
-          deadlineMs: CODEX_DEADLINE_MS,
           signal: controller.signal,
-          listCredentials: () => context.client.credential.list(),
+          listCredentials: (signal) => context.client.credential.list({ signal }),
         });
         if (quotaActive !== controller) return; // superseded by disposal
         // Raw errors never enter the view state: the view layer derives
-        // localized text from the failure reason alone.
+        // localized text from the failure reason alone. The freshness
+        // timestamp travels inside the successful snapshot; a failure
+        // result simply carries none.
         setCodex(result);
-        // A fresh timestamp only on success; on a failure the stale
-        // "Updated …" timestamp is cleared so an old snapshot is never
-        // presented as current.
-        if (result.ok) setRetrievedAt(Date.now());
-        else setRetrievedAt(undefined);
       } finally {
         if (quotaActive === controller) quotaActive = null;
         quotaInFlight = false;
@@ -135,11 +140,14 @@ export default Plugin.define({
     // never sets the quota timestamp and never delays quota visibility.
     let localInFlight = false;
     let localActive: AbortController | null = null;
-    let localLastSuccess = 0;
+    // Epoch ms of the last successful local read; undefined until then, so
+    // the first dialog open is never treated as "fresh" (no epoch sentinel).
+    let localLastSuccess: number | undefined;
 
-    async function refreshLocal(force: boolean): Promise<void> {
-      if (localInFlight) return; // no overlapping calls
-      if (!force && Date.now() - localLastSuccess < REFRESH_INTERVAL_MS * 0.8) return; // dedupe
+    async function refreshLocal(): Promise<void> {
+      // No overlapping calls; the caller applies the 15s stale gate before
+      // invoking this.
+      if (localInFlight) return;
       localInFlight = true;
       const controller = new AbortController();
       localActive = controller;
@@ -162,19 +170,18 @@ export default Plugin.define({
     }
 
     // ---- details dialog (native JSX; Escape closes via the host dialog)
-    const dialogView = () =>
-      buildDialogView(
-        retrievedAt() !== undefined
-          ? { ...currentInput(), retrievedAt: retrievedAt() }
-          : currentInput(),
-      );
+    const dialogView = () => buildDialogView(currentInput());
 
     function openDetails(): void {
-      // The dialog is the only place local numbers are shown, so it is also
-      // the only trigger for the stats read; each read is stale-gated and
-      // deduped independently.
-      if (codexEnabled && Date.now() - (retrievedAt() ?? 0) > STALE_MS) void refreshQuota(true);
-      if (Date.now() - localLastSuccess > STALE_MS) void refreshLocal(true);
+      // The dialog opens immediately; the reads it triggers run in the
+      // background and never block it. The dialog is also the only place
+      // local numbers are shown, so it is the only trigger for the stats
+      // read; each read is stale-gated and deduped independently.
+      const fresh = quotaRetrievedAt();
+      if (codexEnabled && (fresh === undefined || Date.now() - fresh > STALE_MS))
+        void refreshQuota(true);
+      const localFresh = localLastSuccess;
+      if (localFresh === undefined || Date.now() - localFresh > STALE_MS) void refreshLocal();
       // show() resets presentation to medium/uncentered; set the readable
       // size for the details layout right after showing.
       context.ui.dialog.show((): JSX.Element => (
