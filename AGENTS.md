@@ -63,3 +63,9 @@ server's 30-day local usage.
 
 Agents never run `git commit` or `git push`; leave changes in the working tree for the maintainer.
 At the end of a task, suggest a commit message the maintainer can copy and use.
+
+- Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+  `type(scope): subject` with an optional `scope`, a type of `feat`, `fix`, `docs`, `style`,
+  `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert`, an imperative subject with
+  no trailing period, and a `BREAKING CHANGE` footer (or `!` after the type or scope) when the
+  change breaks compatibility. Suggested commit messages use this format.
