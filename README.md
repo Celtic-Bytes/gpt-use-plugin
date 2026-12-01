@@ -21,8 +21,10 @@ The server's usage estimates are separate from ChatGPT quota and billing.
   plugin talks to the connected server's session stats).
 - Nothing to build: OpenCode loads the TypeScript/TSX source directly and
   transpiles it at runtime. No `dist/`, no bundler.
-- Node **>= 26.4.0** and npm — only for development (typecheck and tests).
-  Loading the plugin does not require `node_modules`.
+- Node **>= 26.4.0** and npm — for development (typecheck and tests).
+  OpenCode also runs npm once to install the git package option
+  ([Install](#install)); loading a local folder does not require
+  `node_modules`.
 - Optional, only if you enable `codexQuota: true`: a ChatGPT login stored in
   OpenCode through one of the "Codex" sign-in methods (`chatgpt-browser` or
   `chatgpt-headless`), done with the same ChatGPT account whose quota you
@@ -31,9 +33,24 @@ The server's usage estimates are separate from ChatGPT quota and billing.
 ## Install
 
 The plugin is **not published to npm** and has no build step: OpenCode loads
-the TypeScript source directly from a local folder. Get a copy of the package
-with one of the options below, then [add it to your CLI
-settings](#add-to-cli-settings) with an absolute path.
+the TypeScript source directly. Pick one of the options below; each ends with
+a single `plugins` entry in your CLI settings, so keep one entry per install
+(remove the previous entry before switching options). After installing, start
+OpenCode — or run `/reload` if the TUI is already running — and verify with
+`/openai-use`. To show ChatGPT quota or choose a language, see
+[Configure](#configure).
+
+### Git package
+
+```sh
+opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.2.0'
+```
+
+OpenCode fetches the tagged release from the public GitHub repository,
+installs it into its own cache (it runs npm once during the install), and
+adds the `github:...` specifier to your CLI settings — no clone and no folder
+for you to manage. Tested with OpenCode 2.4.3; if your OpenCode does not
+accept the `github:` specifier, use one of the manual options below.
 
 <a id="install-local-package"></a>
 
@@ -55,7 +72,8 @@ settings](#add-to-cli-settings) with an absolute path.
 
 ### Add to CLI settings
 
-OpenCode keeps CLI settings in `~/.config/opencode/cli.json`, or in
+For the manual options above (GitHub Release and Local): OpenCode keeps CLI
+settings in `~/.config/opencode/cli.json`, or in
 `$XDG_CONFIG_HOME/opencode/cli.json` when that variable is set. Keep your
 existing settings and add the `plugins` entry (merge, don't replace), with
 the absolute path of the folder from the steps above:
@@ -67,7 +85,7 @@ the absolute path of the folder from the steps above:
 }
 ```
 
-To show ChatGPT quota or choose a language, see [Configure](#configure).
+The git package option writes its own entry, so skip this step when using it.
 
 ## Configure
 
@@ -132,12 +150,22 @@ quota line above the composer. To toggle the sidebar in a session, use
 
 ## Uninstall
 
-1. Remove the plugin entry from `cli.json` (delete the object from the
-   `plugins` array; keep everything else). `/reload` if the TUI is running.
-2. Optionally delete the checkout (`rm -rf ~/src/opencode-openai-use`).
-   Removing the checkout does **not** disconnect any provider: OpenAI
-   credentials live in OpenCode's own storage, managed by `/connect` or
-   `opencode auth` — see
+1. Remove the plugin entry from your CLI settings. If you installed the git
+   package, run:
+
+   ```sh
+   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.2.0'
+   ```
+
+   For the GitHub Release or Local option, delete the entry from the
+   `plugins` array in `cli.json` (the path string, or the object with
+   `options`; keep everything else). Run `/reload` if the TUI is running.
+
+2. Optionally delete the folder you extracted or cloned
+   (`rm -rf ~/src/opencode-openai-use`); the git package copy lives in
+   OpenCode's cache and is managed by OpenCode. Removing the plugin does
+   **not** disconnect any provider: OpenAI credentials live in OpenCode's own
+   storage, managed by `/connect` or `opencode auth` — see
    [Providers — Storage](https://opencode.ai/docs/cli/providers#storage).
 
 ## Develop
