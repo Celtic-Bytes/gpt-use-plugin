@@ -1,6 +1,6 @@
 {
   "name": "opencode-openai-use",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenAI usage sidebar and /openai-use command for the OpenCode TUI.",
   "type": "module",
   "license": "GPL-3.0-only",
