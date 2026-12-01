@@ -32,18 +32,17 @@ This is how it looks:
 
 ## Requirements
 
+To use this plugin as a user:
 - OpenCode **2.2.3 or later** with the TUI (local or remote server; the
   plugin talks to the connected server's session stats).
 - Nothing to build: OpenCode loads the TypeScript/TSX source directly and
   transpiles it at runtime. No `dist/`, no bundler.
+
+To work in this project as a developer:
 - Node **>= 26.4.0** and npm — for development (typecheck and tests).
   OpenCode also runs npm once to install the git package option
   ([Install](#install)); loading a local folder does not require
   `node_modules`.
-- Optional, only if you enable `codexQuota: true`: a ChatGPT login stored in
-  OpenCode through one of the "Codex" sign-in methods (`chatgpt-browser` or
-  `chatgpt-headless`), done with the same ChatGPT account whose quota you
-  want to see. No Codex CLI, no other tool, no extra dependency.
 
 ## Install
 
@@ -55,7 +54,11 @@ OpenCode — or run `/reload` if the TUI is already running — and verify with
 `/openai-use`. To show ChatGPT quota or choose a language, see
 [Configure](#configure).
 
-### Git package
+### Step 1. Select install method
+
+Select one of the following:
+
+#### Git package (recommended)
 
 ```sh
 opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.2.0'
@@ -69,7 +72,7 @@ accept the `github:` specifier, use one of the manual options below.
 
 <a id="install-local-package"></a>
 
-### GitHub Release
+#### GitHub Release
 
 1. Open the [releases](https://github.com/Celtic-Bytes/gpt-use-plugin/releases)
    page and download the **Source code (zip or tar.gz)** archive of the
@@ -79,13 +82,16 @@ accept the `github:` specifier, use one of the manual options below.
    package root: it contains `package.json` and `src/`.
 3. [Add it to your CLI settings](#add-to-cli-settings).
 
-### Local
+#### Cloning this repository
 
 1. Clone the [GitHub repository](https://github.com/Celtic-Bytes/gpt-use-plugin)
    or copy the package to a permanent folder.
 2. [Add it to your CLI settings](#add-to-cli-settings).
 
-### Add to CLI settings
+### Step 2. Add to CLI settings
+
+> **Note:**
+> If you installed the plugin using the *Git package* method, you don't need to do this step.
 
 For the manual options above (GitHub Release and Local): OpenCode keeps CLI
 settings in `~/.config/opencode/cli.json`, or in

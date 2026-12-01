@@ -10,3 +10,4 @@ when to consult the doc. No placeholder links or fictitious entries.
 | [AGENTS.md](../AGENTS.md)                                        | Contributor and agent rules: sources of truth, layout map, core contracts, workflow, and git policy.                   |
 | [ChatGPT sign-in and quota retrieval](chatgpt-auth-and-usage.md) | How the plugin reuses OpenCode sign-in, reads ChatGPT quota, and distinguishes it from local usage.                    |
 | [Publishing a release](releases.md)                              | Maintainer workflow to publish a GitHub release from a stable tag: version bump, mirroring, tagging, and verification. |
+| [Node runtime research](node-runtime-research.md)                | Evidence about Node requirements for installing and running the plugin.                                                |
