@@ -1,19 +1,34 @@
 # OpenAI Use for OpenCode
 
-An OpenCode TUI plugin that shows remaining ChatGPT quota and reset times in
-the session sidebar or above the composer. Quota requires a compatible
-ChatGPT login and is [opt-in](#enable-chatgpt-quota).
+This is an OpenCode plugin that shows ChatGPT subscription usage and reset times in the session sidebar or above the composer.
+Quota requires a compatible ChatGPT login and is [opt-in](#enable-chatgpt-quota).
+This is a totally free, open source and privacy first plugin.
+
+That's how the plugin looks in the sidepanel:
+<div align="center">
+  <img src="docs/resources/sidepanel.png" alt="Plugin displaying user usage in the side panel" width="600">
+</div>
+
+In the condensed view, the plugin will display the most restrictive data. That's how the plugin looks in a condensed window size:
+<div align="center">
+  <img src="docs/resources/condensed.png" alt="Plugin displaying user usage in the condensed window" width="900">
+</div>
+
+Run `/openai-use` for quota details and a separate 30-day summary of the
+OpenAI tokens and estimated costs recorded by the connected OpenCode server.
+The server's usage estimates are separate from ChatGPT quota and billing.
+This is how it looks:
+<div align="center">
+  <img src="docs/resources/usage-window.png" alt="Usage window triggered by command" width="900">
+</div>
+
 
 > **Compatibility:** OpenCode **2.2.3 or later** (the 2.x line; tested on
 > 2.4.3). OpenCode 1.x is not supported — the plugin API changed between
 > 1.x and 2.x — and 2.0–2.2.2 ship an OpenTUI release older than the one
 > this plugin requires.
 
-Run `/openai-use` for quota details and a separate 30-day summary of the
-OpenAI tokens and estimated costs recorded by the connected OpenCode server.
-The server's usage estimates are separate from ChatGPT quota and billing.
-
-**Languages:** English, Spanish, and French.
+**Supported languages:** English, Spanish, and French.
 
 ## Requirements
 
