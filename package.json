@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "OpenAI usage sidebar and /openai-use command for the OpenCode TUI.",
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "private": true,
   "exports": {
     "./tui": "./src/tui.tsx"

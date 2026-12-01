@@ -196,6 +196,16 @@ read databases or files, does not store or display secrets, and has no
 telemetry. The dashboard links in the dialog are plain text URLs you can open
 yourself; the plugin never fetches them.
 
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0).
+Copyright (C) 2026 Celtic-Bytes.
+
+The plugin is free to use, copy, modify, and redistribute — including in other
+open-source projects. Copyleft applies: if you distribute a derivative work,
+you must distribute it under the same license. Commercial use is permitted
+under those terms.
+
 ## Support and limitations
 
 - Official references: [CLI plugins](https://opencode.ai/docs/cli/plugins),

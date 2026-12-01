@@ -64,6 +64,12 @@ server's 30-day local usage.
 Agents never run `git commit` or `git push`; leave changes in the working tree for the maintainer.
 At the end of a task, suggest a commit message the maintainer can copy and use.
 
+- The local `origin` remote is a Forgejo **push mirror**: everything pushed to it is
+  automatically synced to the public GitHub repository
+  [Celtic-Bytes/gpt-use-plugin](https://github.com/Celtic-Bytes/gpt-use-plugin). Push to
+  `origin` and let the mirror update GitHub; never document internal hostnames, addresses, or
+  account details in project docs.
+
 - Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
   `type(scope): subject` with an optional `scope`, a type of `feat`, `fix`, `docs`, `style`,
   `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert`, an imperative subject with
