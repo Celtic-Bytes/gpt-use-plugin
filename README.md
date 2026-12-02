@@ -168,6 +168,11 @@ quota line above the composer. To toggle the sidebar in a session, use
 `session.sidebar.toggle` (default: `<leader>b`). See
 [OpenCode CLI settings](https://opencode.ai/docs/cli/config#sessions).
 
+The plugin's quota block in the sidebar starts expanded behind a `▼` heading.
+Clicking the triangle or the title collapses the block to its heading and
+expands it again; this toggles only the plugin's block, not OpenCode's
+sidebar itself (the setting and toggle above control the whole sidebar).
+
 ## Uninstall
 
 1. Remove the plugin entry from your CLI settings. If you installed the git

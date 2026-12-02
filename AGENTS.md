@@ -75,3 +75,7 @@ At the end of a task, suggest a commit message the maintainer can copy and use.
   `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert`, an imperative subject with
   no trailing period, and a `BREAKING CHANGE` footer (or `!` after the type or scope) when the
   change breaks compatibility. Suggested commit messages use this format.
+
+- When handling a publication or verified release (tagging, release
+  verification, or the post-release handoff), follow the maintainer workflow
+  in [docs/releases.md](docs/releases.md).

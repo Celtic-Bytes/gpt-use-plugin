@@ -9,7 +9,11 @@
  *   quota window exists (disabled, not read yet, failure, no data, all
  *   unknown) a clear localized "quota unavailable" state is shown; the
  *   failure reason lives in the details dialog. Local OpenCode-recorded
- *   stats are never substituted for the remaining quota.
+ *   stats are never substituted for the remaining quota. The block starts
+ *   expanded behind a "▼" heading row; clicking the triangle or the title
+ *   collapses it to the heading only (component-local state — distinct
+ *   from the host's own sidebar toggle, which hides the whole sidebar and
+ *   swaps this panel for the compact line).
  * - Composer (session.composer.top): compact one-line summary, suppressed
  *   when and only when the host actually mounts the sidebar (Solid
  *   effect sentinel scoped by the slot's sessionID).
@@ -238,43 +242,63 @@ export default Plugin.define({
     // ---- sidebar widget (quota only; local stats are never substituted)
     const SidebarWidget = (): JSX.Element => {
       const view = createMemo(() => buildSidebarView(currentInput()));
+      // Disclosure of this block only: starts expanded, toggled by a click
+      // anywhere on the heading row (triangle or title share the hit target).
+      // Component-local by design — no host storage, no option, no
+      // persistence across mounts — and it never triggers quota reads.
+      const [expanded, setExpanded] = createSignal(true);
+      const toggleExpanded = (): void => {
+        setExpanded((prev) => !prev);
+      };
       return (
         <box flexDirection="column" gap={1}>
-          <text fg={theme.text.base}>
-            <strong>{view().title}</strong>
-          </text>
-          <For each={view().windows}>
-            {(w) => (
-              <box flexDirection="column" gap={0}>
-                {/* space-between header: period label + remaining percentage
-                    (colored by severity); no surrounding explanatory prose. */}
-                <box flexDirection="row" justifyContent="space-between">
-                  <text fg={theme.text.base}>{w.label}</text>
-                  <text fg={levelColor(w.level)}>{w.pctText}</text>
-                </box>
-                {/* Segmented bar: filled cells in the severity color, the
-                    rest faint. Unknown windows render no bar at all. */}
-                <Show when={w.hasBar}>
-                  <box flexDirection="row">
-                    <text fg={levelColor(w.level)}>{"▰".repeat(w.filledCells)}</text>
-                    <text fg={theme.text.faint}>{"▱".repeat(w.barCells - w.filledCells)}</text>
+          {/* Heading row: direction triangle + the localized bold title. */}
+          <box flexDirection="row" gap={1} onMouseDown={toggleExpanded}>
+            <text fg={theme.text.base}>{expanded() ? "▼" : "▶"}</text>
+            <text fg={theme.text.base}>
+              <strong>{view().title}</strong>
+            </text>
+          </box>
+          {/* Collapsed: only the heading above remains; the mount sentinel,
+              quota reads, composer and dialog are untouched. */}
+          <Show when={expanded()}>
+            <box flexDirection="column" gap={1}>
+              <For each={view().windows}>
+                {(w) => (
+                  <box flexDirection="column" gap={0}>
+                    {/* space-between header: period label + remaining
+                        percentage (colored by severity); no surrounding
+                        explanatory prose. */}
+                    <box flexDirection="row" justifyContent="space-between">
+                      <text fg={theme.text.base}>{w.label}</text>
+                      <text fg={levelColor(w.level)}>{w.pctText}</text>
+                    </box>
+                    {/* Segmented bar: filled cells in the severity color, the
+                        rest faint. Unknown windows render no bar at all. */}
+                    <Show when={w.hasBar}>
+                      <box flexDirection="row">
+                        <text fg={levelColor(w.level)}>{"▰".repeat(w.filledCells)}</text>
+                        <text fg={theme.text.faint}>{"▱".repeat(w.barCells - w.filledCells)}</text>
+                      </box>
+                    </Show>
+                    {/* One muted metadata line: used percentage + concise
+                        reset (no absolute time; that stays in the details
+                        dialog). */}
+                    <Show when={w.metaLine !== ""}>
+                      <text fg={theme.text.muted}>{w.metaLine}</text>
+                    </Show>
                   </box>
-                </Show>
-                {/* One muted metadata line: used percentage + concise reset
-                    (no absolute time; that stays in the details dialog). */}
-                <Show when={w.metaLine !== ""}>
-                  <text fg={theme.text.muted}>{w.metaLine}</text>
-                </Show>
-              </box>
-            )}
-          </For>
-          {/* The unavailable state is rendered whenever no usable quota
-              window exists (disabled, not read yet, failure, no data, or
-              all unknown); the reason stays in the details dialog. */}
-          <Show when={view().unavailable !== undefined}>
-            <text fg={theme.text.faint}>{view().unavailable as string}</text>
+                )}
+              </For>
+              {/* The unavailable state is rendered whenever no usable quota
+                  window exists (disabled, not read yet, failure, no data, or
+                  all unknown); the reason stays in the details dialog. */}
+              <Show when={view().unavailable !== undefined}>
+                <text fg={theme.text.faint}>{view().unavailable as string}</text>
+              </Show>
+              <text fg={theme.text.faint}>{view().footer}</text>
+            </box>
           </Show>
-          <text fg={theme.text.faint}>{view().footer}</text>
         </box>
       );
     };

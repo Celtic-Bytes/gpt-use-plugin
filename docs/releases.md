@@ -97,6 +97,36 @@ and point OpenCode at the extracted folder.
    **Source code (zip / tar.gz)** archives. Install from the archive using
    the [README → Install](../README.md#install) steps.
 
+6. **Hand off the landing page update** — only after step 5 has verified
+   that the release for this tag and its required **Source code** archives
+   are actually published:
+
+   - Remind the maintainer that the project landing page needs to point at
+     the newly published release.
+   - Ask the maintainer to **manually provide the location of the landing
+     page repository** (a checkout or clone path) for this release. Never
+     guess, search for, reuse a prior path, or cache one: the location is
+     requested fresh for each release, and this repository stores nothing
+     about that other repository — no identity, URLs, paths, remotes, or
+     other identifying details, and no integration or automation.
+   - If the location has not been provided, stop here and report the hand
+     off as **pending**.
+   - Once the location is supplied, work **only in that provided site
+     checkout**:
+     1. Follow that repository's own instructions for making changes.
+     2. Inspect where its download buttons get their URLs.
+     3. Update the version-pinned links there to the exact verified
+        matching files for the newly published tag — the actual published
+        artifacts/archives (the automatic **Source code** archives of the
+        release page), not assumed binaries or invented names.
+     4. Verify all affected links resolve and run the relevant site checks
+        of that repository.
+     5. Report any missing or unverified download instead of guessing a
+        replacement URL.
+   - Do not commit, push, or deploy the site checkout as part of this
+     procedure; leave its changes in its working tree for its own
+     maintainer.
+
 ## If something goes wrong
 
 - A failed job can be rerun from GitHub Actions. The publish step is

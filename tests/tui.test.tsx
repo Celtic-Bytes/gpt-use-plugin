@@ -522,3 +522,182 @@ it("runs the opt-in initial + periodic reads and tears down cleanly (timer, canc
     vi.useRealTimers();
   }
 });
+
+// ---------------------------------------------------------------------------
+// 5) Sidebar disclosure: the quota block starts expanded ("▼ ChatGPT quota"
+//    plus the full body). A click on the triangle or on the title collapses
+//    the block to the "▶ ChatGPT quota" heading only (window rows, bars,
+//    metadata, the unavailable line and the footer vanish); the next click
+//    restores it. Collapsing never reveals the mounted session's compact
+//    summary, and unmounting the sidebar still restores it.
+// ---------------------------------------------------------------------------
+
+it("collapses the populated quota block on triangle or title click and restores it", async () => {
+  // A compatible credential so the read proceeds to the (deferred) fetch.
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // The fetch is deferred so the test controls when the data lands: the
+  // first frames are the not-yet-read state, the resolved payload makes the
+  // populated block appear.
+  const fetchDeferred = deferred<Response>();
+  const fetchStub: typeof fetch = () => fetchDeferred.promise;
+  vi.stubGlobal("fetch", fetchStub);
+
+  // Idempotent teardown in a finally (same idiom as the periodic test): the
+  // plugin is cleaned up even when an assertion below fails (renderer
+  // disposal is centralized in the afterEach above).
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // The composer slot for session A — the session the sidebar mounts for
+    // — in its own labeled renderer, so collapse/unmount can be checked
+    // against it.
+    const rowA = (frame: string): string =>
+      frame.split("\n").find((row) => row.includes("[A]")) ?? "";
+    const composers = track(
+      await testRender(
+        () => (
+          <box flexDirection="column">
+            <box flexDirection="row">
+              <text>{"[A] "}</text>
+              {harness.composer.render({ sessionID: "A" })}
+            </box>
+          </box>
+        ),
+        { width: 60, height: 4 },
+      ),
+    );
+    await composers.renderOnce();
+    // Before the sidebar mounts (and before the read lands), A's compact
+    // summary is visible.
+    expect(rowA(composers.captureCharFrame())).toContain("Quota unavailable");
+
+    // The real sidebar slot for session A (MountSentinel fires on mount).
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await sidebar.renderOnce();
+
+    // Mounting the sidebar hides A's compact summary.
+    await composers.waitFor(
+      () => !rowA(composers.captureCharFrame()).includes("Quota unavailable"),
+    );
+    expect(rowA(composers.captureCharFrame())).not.toContain("Quota unavailable");
+
+    // The quota read lands: the block renders expanded with its full body.
+    fetchDeferred.resolve(
+      new Response(JSON.stringify(quotaPayload(Math.floor(Date.now() / 1000) + 7200)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    let frame = await sidebar.waitForFrame((f) => f.includes("57.5% remaining"));
+    let headerRow = frame.split("\n").find((row) => row.includes("ChatGPT quota")) ?? "";
+    expect(headerRow).toContain("▼");
+    // Full body: window label, segmented bar, used metadata, command footer.
+    expect(frame).toContain("5h");
+    expect(frame).toContain("▰");
+    expect(frame).toContain("42.5% used");
+    expect(frame).toContain("/openai-use");
+
+    // 0-based char-frame coordinates read from the actual header row: the
+    // triangle is the first cell, the title starts after the gap.
+    const headerY = frame.split("\n").indexOf(headerRow);
+    const triX = headerRow.indexOf("▼");
+    const titleX = headerRow.indexOf("ChatGPT");
+    expect(triX).toBeGreaterThanOrEqual(0);
+    expect(titleX).toBeGreaterThan(triX);
+
+    // Click on the triangle: the block collapses to the heading only.
+    await sidebar.mockMouse.click(triX, headerY);
+    frame = await sidebar.waitForFrame((f) => f.includes("▶ ChatGPT quota"));
+    headerRow = frame.split("\n").find((row) => row.includes("ChatGPT quota")) ?? "";
+    expect(headerRow).toContain("▶");
+    // Every body element vanished with the collapse.
+    expect(frame).not.toContain("57.5% remaining");
+    expect(frame).not.toContain("▰");
+    expect(frame).not.toContain("42.5% used");
+    expect(frame).not.toContain("/openai-use");
+    // Collapsing does not reveal the mounted session's compact summary.
+    expect(rowA(composers.captureCharFrame())).not.toContain("57.5% left");
+
+    // Click on the title (the same hit target): the block expands again.
+    await sidebar.mockMouse.click(titleX, frame.split("\n").indexOf(headerRow));
+    frame = await sidebar.waitForFrame(
+      (f) => f.includes("▼ ChatGPT quota") && f.includes("57.5% remaining"),
+    );
+    expect(frame).toContain("▰");
+    expect(frame).toContain("42.5% used");
+    expect(frame).toContain("/openai-use");
+
+    // Unmounting the sidebar still restores A's compact summary (the quota
+    // line, now that the read has landed).
+    await sidebar.dispose();
+    renderRoots.splice(renderRoots.indexOf(sidebar), 1);
+    await composers.waitFor(() => rowA(composers.captureCharFrame()).includes("57.5% left"));
+    expect(rowA(composers.captureCharFrame())).toContain("57.5% left");
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("collapses the unavailable quota block to its heading and restores it", async () => {
+  // Quota disabled: no reads, no fetch — the block shows the localized
+  // unavailable state plus the command footer.
+  const fake = makeFakeClient({ credentials: [] });
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: false }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await sidebar.renderOnce();
+    let frame = await sidebar.waitForFrame((f) => f.includes("ChatGPT quota"));
+    const headerRow = frame.split("\n").find((row) => row.includes("ChatGPT quota")) ?? "";
+    expect(headerRow).toContain("▼");
+    // Unavailable state and footer render below the heading.
+    expect(frame).toContain("Quota unavailable");
+    expect(frame).toContain("/openai-use");
+
+    const headerY = frame.split("\n").indexOf(headerRow);
+    const triX = headerRow.indexOf("▼");
+    const titleX = headerRow.indexOf("ChatGPT");
+    expect(triX).toBeGreaterThanOrEqual(0);
+    expect(titleX).toBeGreaterThan(triX);
+
+    // Triangle click: the unavailable line and the footer vanish with the
+    // body; only the heading remains.
+    await sidebar.mockMouse.click(triX, headerY);
+    frame = await sidebar.waitForFrame((f) => f.includes("▶ ChatGPT quota"));
+    expect(frame).not.toContain("Quota unavailable");
+    expect(frame).not.toContain("/openai-use");
+
+    // Title click: both reappear under the heading.
+    await sidebar.mockMouse.click(titleX, frame.split("\n").indexOf(headerRow));
+    frame = await sidebar.waitForFrame(
+      (f) => f.includes("▼ ChatGPT quota") && f.includes("Quota unavailable"),
+    );
+    expect(frame).toContain("/openai-use");
+  } finally {
+    teardownOnce?.();
+  }
+});
