@@ -80,14 +80,22 @@ const en = {
   quotaUnavailable: "Quota unavailable",
   // Errors
   errorStats: "Couldn't read local usage from OpenCode.",
-  // Official dashboards (links, never fetched by the plugin)
+  // Official dashboards (links, never fetched by the plugin). The label
+  // prefix keeps its trailing punctuation; the dialog joins it with the
+  // unchanged URL.
   dashboardsHeading: "Official dashboards",
-  dashboardModern: "ChatGPT usage (modern sign-in): https://chatgpt.com/settings/usage",
-  dashboardCodex: "Codex usage: https://chatgpt.com/codex/settings/usage",
-  dashboardApi: "API usage and billing: https://platform.openai.com/usage",
-  // Compact one-line summary (quota only; local stats are never substituted)
-  compactQuota: "{label}: {pct}% left · {reset}",
-  compactQuotaNoReset: "{label}: {pct}% left",
+  dashboardModern: "ChatGPT usage (modern sign-in): ",
+  dashboardModernUrl: "https://chatgpt.com/settings/usage",
+  dashboardCodex: "Codex usage: ",
+  dashboardCodexUrl: "https://chatgpt.com/codex/settings/usage",
+  dashboardApi: "API usage and billing: ",
+  dashboardApiUrl: "https://platform.openai.com/usage",
+  // Compact one-line summary (quota only; local stats are never
+  // substituted). Pieces of the one line: the localized label prefix
+  // (with its colon) and the percentage phrase; the renderer separates
+  // them from the reset clause and the command hint.
+  compactLabelPrefix: "{label}: ",
+  compactLeft: "{pct}% left",
   // Duration units (never a calendar month: durations come from minute
   // windows and countdowns, so only day/hour/minute/second units exist)
   unitDay: "d",
@@ -209,11 +217,14 @@ const es: Record<CatalogKey, string> = {
   quotaUnavailable: "Cuota no disponible",
   errorStats: "No se pudo leer el uso local desde OpenCode.",
   dashboardsHeading: "Paneles oficiales",
-  dashboardModern: "Uso de ChatGPT (inicio de sesión moderno): https://chatgpt.com/settings/usage",
-  dashboardCodex: "Uso de Codex: https://chatgpt.com/codex/settings/usage",
-  dashboardApi: "Uso y facturación de la API: https://platform.openai.com/usage",
-  compactQuota: "{label}: {pct}% restante · {reset}",
-  compactQuotaNoReset: "{label}: {pct}% restante",
+  dashboardModern: "Uso de ChatGPT (inicio de sesión moderno): ",
+  dashboardModernUrl: "https://chatgpt.com/settings/usage",
+  dashboardCodex: "Uso de Codex: ",
+  dashboardCodexUrl: "https://chatgpt.com/codex/settings/usage",
+  dashboardApi: "Uso y facturación de la API: ",
+  dashboardApiUrl: "https://platform.openai.com/usage",
+  compactLabelPrefix: "{label}: ",
+  compactLeft: "{pct}% restante",
   unitDay: "d",
   unitHour: "h",
   unitMinute: "min",
@@ -270,12 +281,14 @@ const fr: Record<CatalogKey, string> = {
   quotaUnavailable: "Quota indisponible",
   errorStats: "Impossible de lire l'utilisation locale depuis OpenCode.",
   dashboardsHeading: "Tableaux de bord officiels",
-  dashboardModern:
-    "Utilisation de ChatGPT (connexion moderne) : https://chatgpt.com/settings/usage",
-  dashboardCodex: "Utilisation de Codex : https://chatgpt.com/codex/settings/usage",
-  dashboardApi: "Utilisation et facturation de l'API : https://platform.openai.com/usage",
-  compactQuota: "{label} : {pct}% restant · {reset}",
-  compactQuotaNoReset: "{label} : {pct}% restant",
+  dashboardModern: "Utilisation de ChatGPT (connexion moderne) : ",
+  dashboardModernUrl: "https://chatgpt.com/settings/usage",
+  dashboardCodex: "Utilisation de Codex : ",
+  dashboardCodexUrl: "https://chatgpt.com/codex/settings/usage",
+  dashboardApi: "Utilisation et facturation de l'API : ",
+  dashboardApiUrl: "https://platform.openai.com/usage",
+  compactLabelPrefix: "{label} : ",
+  compactLeft: "{pct}% restant",
   unitDay: "j",
   unitHour: "h",
   unitMinute: "min",

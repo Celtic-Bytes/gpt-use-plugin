@@ -2,18 +2,20 @@
  * OpenAI Use — native OpenCode TUI plugin (proposal A).
  *
  * - Sidebar (sidebar.content): a concise "ChatGPT quota" panel for the
- *   optional ChatGPT account (the OpenCode-stored ChatGPT login): one row
- *   per reported window (period label, remaining percentage, segmented
- *   bar, one muted metadata line with the used percentage and the reset
- *   countdown) plus the command in the footer. Quota only: when no usable
- *   quota window exists (disabled, not read yet, failure, no data, all
- *   unknown) a clear localized "quota unavailable" state is shown; the
- *   failure reason lives in the details dialog. Local OpenCode-recorded
- *   stats are never substituted for the remaining quota. The block starts
- *   expanded behind a "▼" heading row; clicking the triangle or the title
- *   collapses it to the heading only (component-local state — distinct
- *   from the host's own sidebar toggle, which hides the whole sidebar and
- *   swaps this panel for the compact line).
+ *   optional ChatGPT account (the OpenCode-stored ChatGPT login): each
+ *   reported window stacks two rows — the period label with a muted
+ *   metadata line (used percentage and reset countdown) above the fixed
+ *   segmented bar and its right-aligned remaining percentage — and the
+ *   heading carries the command hint as a faint inline span after the
+ *   bold title. Quota only: when no usable quota window exists (disabled,
+ *   not read yet, failure, no data, all unknown) a clear localized "quota
+ *   unavailable" state is shown; the failure reason lives in the details
+ *   dialog. Local OpenCode-recorded stats are never substituted for the
+ *   remaining quota. The block starts expanded behind a "▼" heading row;
+ *   clicking the triangle or the title collapses it to the heading only
+ *   (component-local state — distinct from the host's own sidebar toggle,
+ *   which hides the whole sidebar and swaps this panel for the compact
+ *   line).
  * - Composer (session.composer.top): compact one-line summary, suppressed
  *   when and only when the host actually mounts the sidebar (Solid
  *   effect sentinel scoped by the slot's sessionID).
@@ -49,7 +51,14 @@ import { createMemo, createSignal, For, Show, onCleanup, onMount, type JSX } fro
 import { fetchLocalOpenAIUsage, type LocalUsageResult } from "./usage.ts";
 import { readCodexQuota, type CodexQuotaResult } from "./codex.ts";
 import { createLocalizer, resolveLocale, type Localizer } from "./i18n.ts";
-import { buildCompactView, buildDialogView, buildSidebarView, type WindowLevel } from "./view.ts";
+import {
+  buildCompactView,
+  buildDialogView,
+  buildSidebarView,
+  type TextPart,
+  type TextTone,
+  type WindowLevel,
+} from "./view.ts";
 import { COMMAND_NAME, PLUGIN_ID } from "./ids.ts";
 
 /** Periodic refresh interval while the plugin is active (60-120s window). */
@@ -197,8 +206,9 @@ export default Plugin.define({
           <For each={dialogView().sections}>
             {(section) => (
               <box flexDirection="column" gap={0}>
-                <text fg={theme.text.muted}>{section.heading}</text>
-                <For each={section.lines}>{(line) => <text fg={theme.text.base}>{line}</text>}</For>
+                {/* Section headings label sections, not body: base style. */}
+                <text fg={theme.text.base}>{section.heading}</text>
+                <For each={section.lines}>{(line) => <StyledLine parts={line} />}</For>
               </box>
             )}
           </For>
@@ -239,6 +249,24 @@ export default Plugin.define({
             ? theme.text.feedback.success.base
             : theme.text.faint;
 
+    /** Resolve a view text tone to a theme color. "label" is the neutral
+     * base style, "muted" the secondary style, and a window level its
+     * severity color (unknown stays faint — never a known level's color). */
+    const toneColor = (tone: TextTone): RGBA =>
+      tone === "label" ? theme.text.base : tone === "muted" ? theme.text.muted : levelColor(tone);
+
+    /** One line of semantically styled parts: a single text node (so the
+     * line wraps as a whole) whose inline spans paint each part with its
+     * tone's theme color. Tones are resolved here — the only place theme
+     * colors are applied to view text. */
+    const StyledLine = (props: { parts: readonly TextPart[] }): JSX.Element => (
+      <text fg={theme.text.base}>
+        <For each={props.parts}>
+          {(part) => <span style={{ fg: toneColor(part.tone) }}>{part.text}</span>}
+        </For>
+      </text>
+    );
+
     // ---- sidebar widget (quota only; local stats are never substituted)
     const SidebarWidget = (): JSX.Element => {
       const view = createMemo(() => buildSidebarView(currentInput()));
@@ -252,11 +280,14 @@ export default Plugin.define({
       };
       return (
         <box flexDirection="column" gap={1}>
-          {/* Heading row: direction triangle + the localized bold title. */}
+          {/* Heading row: direction triangle + the localized bold title +
+              the command hint as a faint inline span. The whole row is the
+              collapse hit target. */}
           <box flexDirection="row" gap={1} onMouseDown={toggleExpanded}>
             <text fg={theme.text.base}>{expanded() ? "▼" : "▶"}</text>
             <text fg={theme.text.base}>
               <strong>{view().title}</strong>
+              <span style={{ fg: theme.text.faint }}>{view().commandHint}</span>
             </text>
           </box>
           {/* Collapsed: only the heading above remains; the mount sentinel,
@@ -264,31 +295,47 @@ export default Plugin.define({
           <Show when={expanded()}>
             <box flexDirection="column" gap={1}>
               <For each={view().windows}>
-                {(w) => (
-                  <box flexDirection="column" gap={0}>
-                    {/* space-between header: period label + remaining
-                        percentage (colored by severity); no surrounding
-                        explanatory prose. */}
+                {(w) =>
+                  w.hasBar ? (
+                    // Known window: period label (base) with the muted
+                    // metadata line (used + concise reset) beside it, above
+                    // the fixed bar row.
+                    <box flexDirection="column" gap={0}>
+                      <box flexDirection="row" gap={1}>
+                        <text fg={theme.text.base}>{w.label}</text>
+                        <text fg={theme.text.muted}>{w.metaLine}</text>
+                      </box>
+                      {/* The fixed bar (filled cells in the severity color,
+                          the rest faint) never shrinks or wraps: the inner
+                          box is flexShrink 0, so the 20-cell run always
+                          stays on one row. The remaining percentage is the
+                          only child that may shrink (flexShrink 1): when the
+                          full phrase cannot fit beside the bar it wraps
+                          word-wise and stays right aligned. No mandatory gap
+                          is added — at the default 37-column width the bar
+                          row keeps its exact one-row shape. */}
+                      <box flexDirection="row" justifyContent="space-between">
+                        <box flexDirection="row" flexShrink={0}>
+                          <text fg={levelColor(w.level)}>{"▰".repeat(w.filledCells)}</text>
+                          <text fg={theme.text.faint}>
+                            {"▱".repeat(w.barCells - w.filledCells)}
+                          </text>
+                        </box>
+                        <text fg={levelColor(w.level)} textAlign="right" flexShrink={1}>
+                          {w.pctText}
+                        </text>
+                      </box>
+                    </box>
+                  ) : (
+                    // Mixed unknown row: label + faint "unknown" right on
+                    // one row; no gauge and no metadata (a bar against an
+                    // unknown total would be a false gauge).
                     <box flexDirection="row" justifyContent="space-between">
                       <text fg={theme.text.base}>{w.label}</text>
                       <text fg={levelColor(w.level)}>{w.pctText}</text>
                     </box>
-                    {/* Segmented bar: filled cells in the severity color, the
-                        rest faint. Unknown windows render no bar at all. */}
-                    <Show when={w.hasBar}>
-                      <box flexDirection="row">
-                        <text fg={levelColor(w.level)}>{"▰".repeat(w.filledCells)}</text>
-                        <text fg={theme.text.faint}>{"▱".repeat(w.barCells - w.filledCells)}</text>
-                      </box>
-                    </Show>
-                    {/* One muted metadata line: used percentage + concise
-                        reset (no absolute time; that stays in the details
-                        dialog). */}
-                    <Show when={w.metaLine !== ""}>
-                      <text fg={theme.text.muted}>{w.metaLine}</text>
-                    </Show>
-                  </box>
-                )}
+                  )
+                }
               </For>
               {/* The unavailable state is rendered whenever no usable quota
                   window exists (disabled, not read yet, failure, no data, or
@@ -296,7 +343,6 @@ export default Plugin.define({
               <Show when={view().unavailable !== undefined}>
                 <text fg={theme.text.faint}>{view().unavailable as string}</text>
               </Show>
-              <text fg={theme.text.faint}>{view().footer}</text>
             </box>
           </Show>
         </box>
@@ -328,7 +374,7 @@ export default Plugin.define({
       return (
         <Show when={visible()}>
           <box>
-            <text fg={levelColor(view().level)}>{view().text}</text>
+            <StyledLine parts={view().parts} />
           </box>
         </Show>
       );

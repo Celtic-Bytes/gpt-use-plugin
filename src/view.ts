@@ -23,10 +23,11 @@
  *   missing timestamp says the reset time is unavailable. The sidebar and
  *   compact line use the concise form (no absolute time); only the details
  *   dialog shows the full form with the absolute reset time.
- * - The sidebar row header carries the remaining percentage only; one
- *   muted metadata line carries the used percentage plus the concise
- *   reset. Severity is conveyed by color and percentage, never by a
- *   duplicated warning line; failure reasons live in the dialog.
+ * - Each usable sidebar window stacks two rows: the period label with the
+ *   muted metadata line (used percentage plus the concise reset) above the
+ *   fixed bar and its right-aligned remaining percentage. Severity is
+ *   conveyed by color and percentage, never by a duplicated warning line;
+ *   failure reasons live in the dialog.
  * - State (level), thresholds, the most-restrictive pick, and the
  *   complement all use the UNROUNDED source values; only the bar cells
  *   and the displayed text are rounded. Displayed percentages are
@@ -44,6 +45,23 @@ export const DEFAULT_BAR_WIDTH = 20;
 
 /** Severity of a quota window, driving color and text emphasis. */
 export type WindowLevel = "ok" | "warn" | "low" | "unknown";
+
+/**
+ * Semantic tone of a styled text fragment. The view model assigns tones,
+ * never colors; the renderer (tui.tsx) resolves them to theme tokens.
+ * - "label": the neutral base style (period labels, parameter names).
+ * - "muted": secondary text (separators, reset clauses, notes, URLs, local
+ *   values, the compact command hint and unavailable line).
+ * - a {@link WindowLevel}: the window's severity color (unknown stays faint
+ *   so it never looks like a known level).
+ */
+export type TextTone = "label" | "muted" | WindowLevel;
+
+/** One styled fragment of a rendered line: text plus its semantic tone. */
+export interface TextPart {
+  readonly text: string;
+  readonly tone: TextTone;
+}
 
 /** Remaining percentage thresholds: < low is low, < warn is warn, else ok. */
 export const LOW_THRESHOLD = 20;
@@ -94,15 +112,15 @@ export interface StatLine {
   readonly value: string;
 }
 
-/** Dialog section: a heading and plain-text lines. */
+/** Dialog section: a heading and styled text lines (parts per line). */
 export interface DialogSection {
   readonly heading: string;
-  readonly lines: string[];
+  readonly lines: TextPart[][];
 }
 
 /** Everything the sidebar widget renders (quota only): a single localized
- * "ChatGPT quota" title, one row per reported window, the unavailable
- * state when no usable quota exists, and the command footer. */
+ * "ChatGPT quota" title with its heading command hint, one row per reported
+ * window, and the unavailable state when no usable quota exists. */
 export interface SidebarView {
   readonly title: string;
   readonly windows: WindowView[];
@@ -112,12 +130,16 @@ export interface SidebarView {
    * for a failed or disabled read is carried by the details dialog, not
    * the sidebar. */
   readonly unavailable?: string;
-  readonly footer: string;
+  /** Command hint for the heading row, with literal punctuation:
+   * " (/openai-use)". Rendered as a faint inline span right after the bold
+   * title; the sidebar has no footer. */
+  readonly commandHint: string;
 }
 
-/** The compact one-line summary (composer slot). */
+/** The compact one-line summary (composer slot): styled parts of the line
+ * (their joined text is the pre-styling line) plus the picked severity. */
 export interface CompactView {
-  readonly text: string;
+  readonly parts: TextPart[];
   readonly level: WindowLevel;
 }
 
@@ -301,12 +323,12 @@ export function codexReasonText(reason: CodexQuotaReason, localizer: Localizer):
 
 /**
  * Build the sidebar view (quota only): a single localized "ChatGPT quota"
- * title, one row per reported window (only while at least one window is
- * usable — a mixed result still shows its unknown rows, without gauges),
- * the unavailable state when no usable quota exists (unavailable only, no
- * rows), and the command footer. Local OpenCode-recorded stats are never
- * shown here and never stand in for the remaining quota. Failure and
- * disabling reasons are carried by the details dialog, not the sidebar.
+ * title with its heading command hint, one row per reported window (only
+ * while at least one window is usable — a mixed result still shows its
+ * unknown rows, without gauges), and the unavailable state when no usable
+ * quota exists (unavailable only, no rows). Local OpenCode-recorded stats
+ * are never shown here and never stand in for the remaining quota. Failure
+ * and disabling reasons are carried by the details dialog, not the sidebar.
  */
 export function buildSidebarView(input: ViewInput): SidebarView {
   const { codex, codexEnabled, now, localizer } = input;
@@ -329,7 +351,8 @@ export function buildSidebarView(input: ViewInput): SidebarView {
     }
   } else {
     // Disabled, not read yet, or a failed read: the unavailable state is
-    // rendered with the title and footer; the reason stays in the dialog.
+    // rendered with the title and heading hint; the reason stays in the
+    // dialog.
     unavailable = localizer.t("quotaUnavailable");
   }
 
@@ -337,7 +360,9 @@ export function buildSidebarView(input: ViewInput): SidebarView {
     title: localizer.t("sidebarTitle"),
     windows,
     ...(unavailable !== undefined ? { unavailable } : {}),
-    footer: localizer.t("command"),
+    // Literal punctuation around the catalog command: the heading renders
+    // it as a faint inline span after the bold title.
+    commandHint: ` (${localizer.t("command")})`,
   };
 }
 
@@ -351,14 +376,23 @@ function withCommand(text: string, localizer: Localizer): string {
   return candidate.length <= COMPACT_MAX_LEN ? candidate : text;
 }
 
+/** Total rendered length of a styled line (the joined part texts). */
+function joinedLength(parts: readonly TextPart[]): number {
+  let len = 0;
+  for (const part of parts) len += part.text.length;
+  return len;
+}
+
 /**
- * Build the compact one-line summary: the most restrictive usable quota
- * window (localized "left" wording, same formatted percentage as the
- * sidebar, the concise reset when reported), else a concise localized
- * "quota unavailable" prompt. Local OpenCode-recorded stats are never
- * substituted for the remaining quota. The command hint is kept whenever
- * possible: when the combined line no longer fits within
- * {@link COMPACT_MAX_LEN}, the reset clause is dropped before the hint.
+ * Build the compact one-line summary as styled parts: the most restrictive
+ * usable quota window (localized label prefix in the base style, the
+ * localized "left" percentage alone in the severity color, the concise
+ * reset and the command hint muted), else a concise localized "quota
+ * unavailable" prompt (a single muted part). Local OpenCode-recorded stats
+ * are never substituted for the remaining quota. The joined text and the
+ * fallback are unchanged: the command hint is kept whenever possible, and
+ * when the combined line no longer fits within {@link COMPACT_MAX_LEN}, the
+ * reset clause is dropped before the hint.
  */
 export function buildCompactView(input: ViewInput): CompactView {
   const { codex, codexEnabled, now, localizer } = input;
@@ -370,94 +404,133 @@ export function buildCompactView(input: ViewInput): CompactView {
     if (worst && worst.remainingPct !== null) {
       const pct = formatPctValue(worst.remainingPct, localizer);
       const hint = localizer.t("command");
-      const noReset = localizer.tf("compactQuotaNoReset", { label: worst.label, pct });
+      // The label prefix carries its localized colon; the percentage phrase
+      // alone takes the severity color; the reset clause and the command
+      // hint are muted. The joined text matches the pre-styling line.
+      const labelPart: TextPart = {
+        text: localizer.tf("compactLabelPrefix", { label: worst.label }),
+        tone: "label",
+      };
+      const leftPart: TextPart = { text: localizer.tf("compactLeft", { pct }), tone: worst.level };
+      const resetPart: TextPart = { text: ` · ${worst.resetShort}`, tone: "muted" };
+      const hintPart: TextPart = { text: ` · ${hint}`, tone: "muted" };
+      const noReset: TextPart[] = [labelPart, leftPart];
       // Candidates in priority order: reset + hint, hint only, reset only,
       // bare line. The first that fits wins, so the reset clause is always
       // dropped before the command hint.
-      const candidates = [noReset];
+      const candidates: TextPart[][] = [noReset];
       if (worst.resetShort !== localizer.t("resetUnavailableShort")) {
-        candidates.unshift(
-          localizer.tf("compactQuota", { label: worst.label, pct, reset: worst.resetShort }),
-        );
+        candidates.unshift([labelPart, leftPart, resetPart]);
       }
-      // With the hint first for each base, then without: [withReset+hint,
-      // noReset+hint, withReset, noReset] (or the last two when the window
-      // has no reset info).
-      const ordered = [...candidates.map((base) => `${base} · ${hint}`), ...candidates];
-      let text = candidates[candidates.length - 1];
+      // With the hint first for each base, then without: [reset+hint,
+      // hint-only, reset-only, bare] (or the last two when the window has
+      // no reset info).
+      const ordered = [...candidates.map((base) => [...base, hintPart]), ...candidates];
+      let parts = candidates[candidates.length - 1];
       for (const candidate of ordered) {
-        if (candidate.length <= COMPACT_MAX_LEN) {
-          text = candidate;
+        if (joinedLength(candidate) <= COMPACT_MAX_LEN) {
+          parts = candidate;
           break;
         }
       }
-      return { text, level: worst.level };
+      return { parts, level: worst.level };
     }
   }
 
-  return { text: withCommand(localizer.t("quotaUnavailable"), localizer), level: "unknown" };
+  return {
+    parts: [{ text: withCommand(localizer.t("quotaUnavailable"), localizer), tone: "muted" }],
+    level: "unknown",
+  };
 }
 
-/** Build the details dialog content (plain strings; no raw ANSI). */
+/** Build the details dialog content (styled parts; no raw ANSI). */
 export function buildDialogView(input: ViewInput): DialogView {
   const { local, codex, codexEnabled, now, localizer } = input;
   const barWidth = Math.min(24, Math.max(8, Math.round(input.barWidth ?? DEFAULT_BAR_WIDTH)));
   const sections: DialogSection[] = [];
+  // Notes, status, and secondary lines are a single muted part.
+  const muted = (text: string): TextPart[] => [{ text, tone: "muted" }];
 
   // 1) Quota first: the ChatGPT account linked through the OpenCode login.
   const codexSection: DialogSection = { heading: localizer.t("codexHeading"), lines: [] };
-  codexSection.lines.push(localizer.t("codexNote"));
+  codexSection.lines.push(muted(localizer.t("codexNote")));
   if (codexEnabled) {
     if (codex?.ok) {
       for (const w of codex.data.windows) {
         const view = buildWindowView(w, localizer, now, barWidth);
-        // Reuse the same formatted used text as the sidebar (no
-        // reformatting); an unknown window shows it only once.
-        const used = view.usedPct === null ? "" : ` · ${view.usedText}`;
-        codexSection.lines.push(`${view.label}: ${view.pctText}${used} · ${view.resetText}`);
+        // Period label base; remaining and used values in the window's
+        // severity color (an unknown window never looks like a known
+        // level); separators and the reset clause muted. The joined text
+        // matches the pre-styling line; an unknown window shows its used
+        // text only once (skips the separate used part).
+        const parts: TextPart[] = [
+          { text: `${view.label}: `, tone: "label" },
+          { text: view.pctText, tone: view.level },
+        ];
+        if (view.usedPct !== null) {
+          parts.push({ text: " · ", tone: "muted" }, { text: view.usedText, tone: view.level });
+        }
+        parts.push({ text: ` · ${view.resetText}`, tone: "muted" });
+        codexSection.lines.push(parts);
       }
       if (codex.data.windows.length === 0) {
-        codexSection.lines.push(localizer.t("quotaUnavailable"));
-        codexSection.lines.push(localizer.t("noQuotaData"));
+        codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
+        codexSection.lines.push(muted(localizer.t("noQuotaData")));
       } else if (!codex.data.windows.some((w) => w.usedPercent !== null)) {
-        codexSection.lines.push(localizer.t("quotaUnavailable"));
+        codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
       }
     } else {
-      codexSection.lines.push(localizer.t("quotaUnavailable"));
-      if (codex !== undefined) codexSection.lines.push(codexReasonText(codex.reason, localizer));
+      codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
+      if (codex !== undefined)
+        codexSection.lines.push(muted(codexReasonText(codex.reason, localizer)));
     }
   } else {
-    codexSection.lines.push(localizer.t("quotaUnavailable"));
-    codexSection.lines.push(localizer.t("reasonDisabled"));
+    codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
+    codexSection.lines.push(muted(localizer.t("reasonDisabled")));
   }
   sections.push(codexSection);
 
   // 2) Local OpenCode-recorded usage (30 days): explicitly separate from,
-  // and never a substitute for, the quota above.
+  // and never a substitute for, the quota above. Parameter names are base;
+  // the recorded values are muted (local metrics carry no quota severity).
   const localSection: DialogSection = { heading: localizer.t("localHeading"), lines: [] };
   if (local?.ok && local.data.hasData) {
     for (const line of buildLocalLines(local, localizer).lines) {
-      localSection.lines.push(`${line.label}: ${line.value}`);
+      localSection.lines.push([
+        { text: `${line.label}: `, tone: "label" },
+        { text: line.value, tone: "muted" },
+      ]);
     }
   } else if (local?.ok) {
-    localSection.lines.push(localizer.t("noLocalData"));
+    localSection.lines.push(muted(localizer.t("noLocalData")));
   } else if (local === undefined) {
     // Not fetched yet (the read starts when the dialog opens): loading is
     // distinct from a failed read and from "no recorded usage".
-    localSection.lines.push(localizer.t("localLoading"));
+    localSection.lines.push(muted(localizer.t("localLoading")));
   } else {
-    localSection.lines.push(localizer.t("errorStats"));
+    localSection.lines.push(muted(localizer.t("errorStats")));
   }
-  localSection.lines.push(localizer.t("localScopeNote"));
+  localSection.lines.push(muted(localizer.t("localScopeNote")));
   sections.push(localSection);
 
   // 3) Official dashboards (links only; the plugin never fetches them).
+  // Names are base; URLs are muted. The joined text matches the catalog's
+  // pre-split strings.
   sections.push({
     heading: localizer.t("dashboardsHeading"),
     lines: [
-      localizer.t("dashboardModern"),
-      localizer.t("dashboardCodex"),
-      localizer.t("dashboardApi"),
+      [
+        { text: localizer.t("dashboardModern"), tone: "label" },
+        { text: localizer.t("dashboardModernUrl"), tone: "muted" },
+      ],
+      [
+        { text: localizer.t("dashboardCodex"), tone: "label" },
+        { text: localizer.t("dashboardCodexUrl"), tone: "muted" },
+      ],
+      [
+        { text: localizer.t("dashboardApi"), tone: "label" },
+        { text: localizer.t("dashboardApiUrl"), tone: "muted" },
+      ],
     ],
   });
 

@@ -13,6 +13,7 @@ import {
   levelFor,
   mostRestrictive,
   type SidebarView,
+  type TextPart,
   type ViewInput,
 } from "../src/view.ts";
 
@@ -72,6 +73,21 @@ function input(overrides: Partial<ViewInput> = {}): ViewInput {
     localizer: en,
   };
   return { ...base, ...overrides };
+}
+
+/** Join a styled line's parts into its rendered (pre-styling) text. */
+function joinParts(parts: readonly TextPart[]): string {
+  return parts.map((p) => p.text).join("");
+}
+
+/** The part tones of a styled line, in order. */
+function partTones(parts: readonly TextPart[]): string[] {
+  return parts.map((p) => p.tone);
+}
+
+/** Whether any styled line of a section contains the given text. */
+function lineIncludes(lines: readonly TextPart[][], needle: string): boolean {
+  return lines.some((line) => joinParts(line).includes(needle));
 }
 
 // ---------------------------------------------------------------- levels
@@ -245,17 +261,22 @@ it("parser -> view: real main quota 0.4% (5h) and 29.5% (7d) keep unrounded valu
 
   // Compact: the most restrictive usable window (smallest remaining: 7d).
   const compact = buildCompactView(input({ codexEnabled: true, codex }));
-  expect(compact.text).toBe("7d: 70.5% left · resets in 6d 23h · /openai-use");
+  expect(joinParts(compact.parts)).toBe("7d: 70.5% left · resets in 6d 23h · /openai-use");
+  expect(partTones(compact.parts)).toEqual(["label", "ok", "muted", "muted"]);
   expect(compact.level).toBe("ok");
 
-  // Dialog: the same formatted numbers, with the full reset line.
+  // Dialog: the same formatted numbers, with the full reset line. The label
+  // is base; the remaining and used values carry the window's severity;
+  // separators and the reset clause are muted.
   const quota = buildDialogView(input({ codexEnabled: true, codex })).sections[0].lines;
-  expect(quota[1]).toBe(
+  expect(joinParts(quota[1])).toBe(
     `5h: 99.6% remaining · 0.4% used · resets in 1h 42min (${en.formatDateTime(RESET_5H_SEC)})`,
   );
-  expect(quota[2]).toBe(
+  expect(partTones(quota[1])).toEqual(["label", "ok", "muted", "ok", "muted"]);
+  expect(joinParts(quota[2])).toBe(
     `7d: 70.5% remaining · 29.5% used · resets in 6d 23h (${en.formatDateTime(RESET_7D_SEC)})`,
   );
+  expect(partTones(quota[2])).toEqual(["label", "ok", "muted", "ok", "muted"]);
 });
 
 it("parser -> view: 99.6% used (5h) renders 0.4% remaining, not an exact edge", () => {
@@ -275,7 +296,8 @@ it("parser -> view: 99.6% used (5h) renders 0.4% remaining, not an exact edge", 
   expect(fiveH.filledCells).toBe(0); // round(0.4/100*20) = round(0.08)
   expect(fiveH.metaLine).toBe("99.6% used · resets in 1h 42min");
   const compact = buildCompactView(input({ codexEnabled: true, codex }));
-  expect(compact.text).toBe("5h: 0.4% left · resets in 1h 42min · /openai-use");
+  expect(joinParts(compact.parts)).toBe("5h: 0.4% left · resets in 1h 42min · /openai-use");
+  expect(partTones(compact.parts)).toEqual(["label", "low", "muted", "muted"]);
   expect(compact.level).toBe("low");
 });
 
@@ -328,7 +350,7 @@ it("display: the complement stays exact and close values do not merge", () => {
 
 /** Every user-visible string in a sidebar view (quota text only). */
 function sidebarTexts(v: SidebarView): string[] {
-  const texts: string[] = [v.title, v.footer];
+  const texts: string[] = [v.title, v.commandHint];
   if (v.unavailable !== undefined) texts.push(v.unavailable);
   for (const w of v.windows)
     texts.push(w.label, w.pctText, w.usedText, w.metaLine, w.resetShort, w.resetText);
@@ -346,10 +368,10 @@ it("buildSidebarView: single title, rows only when enabled, unavailable state wh
   const disabled = buildSidebarView(input({ codex: codexOk([window()]) }));
   expect(disabled.title).toBe("ChatGPT quota");
   expect(disabled.windows.length).toBe(0);
-  // Disabled: the unavailable state is rendered with the title and footer;
-  // the reason stays in the details dialog.
+  // Disabled: the unavailable state is rendered with the title and its
+  // heading command hint; the reason stays in the details dialog.
   expect(disabled.unavailable).toBe("Quota unavailable");
-  expect(disabled.footer).toBe("/openai-use");
+  expect(disabled.commandHint).toBe(" (/openai-use)");
 
   const enabled = buildSidebarView(input({ codexEnabled: true, codex: codexOk([window()]) }));
   expect(enabled.title).toBe("ChatGPT quota");
@@ -387,7 +409,7 @@ it("buildSidebarView: quota absent/disabled/failed/all-unknown never exposes loc
     // all-unknown set must not render unknown rows beside the state).
     expect(view.windows.length).toBe(0);
     expect(view.unavailable).toBe("Quota unavailable");
-    expect(view.footer).toBe("/openai-use");
+    expect(view.commandHint).toBe(" (/openai-use)");
   }
 });
 
@@ -476,8 +498,11 @@ it("sidebar and compact: the unavailable state is localized (en/es/fr) and carri
         localizer: l,
       }),
     );
-    expect(compact.text.startsWith(l.t("quotaUnavailable"))).toBeTruthy();
-    expect(compact.text.endsWith(" · /openai-use")).toBeTruthy();
+    // The unavailable prompt is a single muted part (with its hint).
+    expect(joinParts(compact.parts).startsWith(l.t("quotaUnavailable"))).toBeTruthy();
+    expect(joinParts(compact.parts).endsWith(" · /openai-use")).toBeTruthy();
+    expect(compact.parts).toHaveLength(1);
+    expect(compact.parts[0].tone).toBe("muted");
     expect(compact.level).toBe("unknown");
     const sidebar = buildSidebarView(
       input({
@@ -491,6 +516,30 @@ it("sidebar and compact: the unavailable state is localized (en/es/fr) and carri
   }
 });
 
+it("buildCompactView: the styled line joins identically in every locale", () => {
+  const es = createLocalizer("es");
+  const fr = createLocalizer("fr");
+  // One 7d window at 29.5% used, resetting in an hour: the joined parts
+  // reproduce the pre-styling line in each locale (the fr label prefix and
+  // the es/fr percentage phrasing included), with the label in the base
+  // style, the percentage in the severity color, and the reset clause and
+  // command hint muted.
+  const codex = codexOk([
+    window({ usedPercent: 29.5, windowDurationMins: 10_080, resetsAt: HOUR_LATER_SEC }),
+  ]);
+  const expected = [
+    [en, "7d: 70.5% left · resets in 1h · /openai-use"],
+    [es, "7d: 70,5% restante · se reinicia en 1h · /openai-use"],
+    [fr, "7j : 70,5% restant · réinitialisation dans 1h · /openai-use"],
+  ] as const;
+  for (const [localizer, line] of expected) {
+    const compact = buildCompactView(input({ codexEnabled: true, codex, localizer }));
+    expect(joinParts(compact.parts)).toBe(line);
+    expect(partTones(compact.parts)).toEqual(["label", "ok", "muted", "muted"]);
+    expect(compact.level).toBe("ok");
+  }
+});
+
 it("buildSidebarView: failures show the unavailable state; the reason is carried by the dialog", () => {
   const authFailed = buildSidebarView(
     input({ codexEnabled: true, codex: { ok: false, reason: "auth-failed" } }),
@@ -501,7 +550,8 @@ it("buildSidebarView: failures show the unavailable state; the reason is carried
     input({ codexEnabled: true, codex: { ok: false, reason: "auth-failed" } }),
   );
   expect(
-    dialog.sections[0].lines.includes(
+    lineIncludes(
+      dialog.sections[0].lines,
       "The ChatGPT login token was rejected or has expired. Send a message with an OpenAI model so OpenCode can renew it, or reconnect in /connect.",
     ),
   ).toBeTruthy();
@@ -514,7 +564,8 @@ it("buildSidebarView: failures show the unavailable state; the reason is carried
     input({ codexEnabled: true, codex: { ok: false, reason: "no-compatible-credential" } }),
   );
   expect(
-    dialog2.sections[0].lines.includes(
+    lineIncludes(
+      dialog2.sections[0].lines,
       "No compatible ChatGPT login found. In /connect, sign in to OpenAI with a Codex method (browser or headless) using the ChatGPT account you want to track.",
     ),
   ).toBeTruthy();
@@ -523,7 +574,7 @@ it("buildSidebarView: failures show the unavailable state; the reason is carried
   expect(empty.unavailable).toBe("Quota unavailable");
   const dialog3 = buildDialogView(input({ codexEnabled: true, codex: codexOk([]) }));
   expect(
-    dialog3.sections[0].lines.includes("The ChatGPT account reported no quota windows."),
+    lineIncludes(dialog3.sections[0].lines, "The ChatGPT account reported no quota windows."),
   ).toBeTruthy();
 });
 
@@ -553,8 +604,8 @@ it("buildSidebarView: severity comes from the unrounded remaining percentage", (
   expect(ok.windows[0].level).toBe("ok");
 });
 
-it("buildSidebarView: footer always carries the command", () => {
-  expect(buildSidebarView(input({})).footer).toBe("/openai-use");
+it("buildSidebarView: the heading hint always carries the command", () => {
+  expect(buildSidebarView(input({})).commandHint).toBe(" (/openai-use)");
 });
 
 // ---------------------------------------------------------------- compact
@@ -569,7 +620,8 @@ it("buildCompactView: most restrictive codex window first, with the concise rese
       ]),
     }),
   );
-  expect(view.text).toBe("b: 28% left · resets in 1h · /openai-use");
+  expect(joinParts(view.parts)).toBe("b: 28% left · resets in 1h · /openai-use");
+  expect(partTones(view.parts)).toEqual(["label", "warn", "muted", "muted"]);
   expect(view.level).toBe("warn");
 });
 
@@ -577,7 +629,8 @@ it("buildCompactView: window without reset info drops the reset clause but keeps
   const view = buildCompactView(
     input({ codexEnabled: true, codex: codexOk([window({ usedPercent: 28 })]) }),
   );
-  expect(view.text).toBe("primary: 72% left · /openai-use");
+  expect(joinParts(view.parts)).toBe("primary: 72% left · /openai-use");
+  expect(partTones(view.parts)).toEqual(["label", "ok", "muted"]);
 });
 
 it("buildCompactView: all-unknown windows never fall back to local stats", () => {
@@ -588,13 +641,17 @@ it("buildCompactView: all-unknown windows never fall back to local stats", () =>
       local: localOk(),
     }),
   );
-  expect(view.text).toBe("Quota unavailable · /openai-use");
+  expect(joinParts(view.parts)).toBe("Quota unavailable · /openai-use");
+  expect(view.parts).toHaveLength(1);
+  expect(view.parts[0].tone).toBe("muted");
   expect(view.level).toBe("unknown");
 });
 
 it("buildCompactView: no quota at all reads the concise localized unavailable prompt", () => {
   const view = buildCompactView(input({ local: localOk() }));
-  expect(view.text).toBe("Quota unavailable · /openai-use");
+  expect(joinParts(view.parts)).toBe("Quota unavailable · /openai-use");
+  expect(view.parts).toHaveLength(1);
+  expect(view.parts[0].tone).toBe("muted");
   expect(view.level).toBe("unknown");
 });
 
@@ -602,7 +659,8 @@ it("buildCompactView: a real 0% remaining differs from unknown (and from local s
   const zero = buildCompactView(
     input({ codexEnabled: true, codex: codexOk([window({ usedPercent: 100 })]), local: localOk() }),
   );
-  expect(zero.text).toBe("primary: 0% left · /openai-use");
+  expect(joinParts(zero.parts)).toBe("primary: 0% left · /openai-use");
+  expect(partTones(zero.parts)).toEqual(["label", "low", "muted"]);
   expect(zero.level).toBe("low");
 
   const unknown = buildCompactView(
@@ -612,7 +670,9 @@ it("buildCompactView: a real 0% remaining differs from unknown (and from local s
       local: localOk(),
     }),
   );
-  expect(unknown.text).toBe("Quota unavailable · /openai-use");
+  expect(joinParts(unknown.parts)).toBe("Quota unavailable · /openai-use");
+  expect(unknown.parts).toHaveLength(1);
+  expect(unknown.parts[0].tone).toBe("muted");
   expect(unknown.level).toBe("unknown");
 });
 
@@ -626,17 +686,19 @@ it("buildCompactView: the command hint is kept by dropping the reset first, then
       codex: codexOk([window({ limitName: longLabel, usedPercent: 72, resetsAt: HOUR_LATER_SEC })]),
     }),
   );
-  expect(view.text).toBe(`${longLabel}: 28% left · /openai-use`);
-  expect(view.text.length).toBe(64);
-  expect(!view.text.includes("resets in")).toBeTruthy();
+  expect(joinParts(view.parts)).toBe(`${longLabel}: 28% left · /openai-use`);
+  expect(joinParts(view.parts).length).toBe(64);
+  expect(partTones(view.parts)).toEqual(["label", "warn", "muted"]);
+  expect(!joinParts(view.parts).includes("resets in")).toBeTruthy();
 
   // A label too long for the hint drops the hint last.
   const longer = "b".repeat(48);
   const view2 = buildCompactView(
     input({ codexEnabled: true, codex: codexOk([window({ limitName: longer, usedPercent: 72 })]) }),
   );
-  expect(view2.text).toBe(`${longer}: 28% left`);
-  expect(!view2.text.includes("/openai-use")).toBeTruthy();
+  expect(joinParts(view2.parts)).toBe(`${longer}: 28% left`);
+  expect(partTones(view2.parts)).toEqual(["label", "warn"]);
+  expect(!joinParts(view2.parts).includes("/openai-use")).toBeTruthy();
 });
 
 // ---------------------------------------------------------------- dialog
@@ -650,17 +712,32 @@ it("buildDialogView: quota section comes first; local stats are second and label
     "Official dashboards",
   ]);
   const quotaSection = disabled.sections[0];
-  expect(quotaSection.lines.includes("Quota unavailable")).toBeTruthy();
+  expect(lineIncludes(quotaSection.lines, "Quota unavailable")).toBeTruthy();
   expect(
-    quotaSection.lines.includes(
+    lineIncludes(
+      quotaSection.lines,
       "ChatGPT quota is disabled. Enable it with the plugin option codexQuota: true.",
     ),
   ).toBeTruthy();
   // The local section explicitly states it is not the remaining quota.
   const localNote = disabled.sections[1].lines.find((line) =>
-    line.includes("not a remaining quota"),
+    joinParts(line).includes("not a remaining quota"),
   );
   expect(localNote).toBeTruthy();
+
+  // The split dashboard keys join back to the pre-split strings: label
+  // prefix in the base style, URL muted.
+  const dashboards = disabled.sections[2];
+  expect(joinParts(dashboards.lines[0])).toBe(
+    "ChatGPT usage (modern sign-in): https://chatgpt.com/settings/usage",
+  );
+  expect(joinParts(dashboards.lines[1])).toBe(
+    "Codex usage: https://chatgpt.com/codex/settings/usage",
+  );
+  expect(joinParts(dashboards.lines[2])).toBe(
+    "API usage and billing: https://platform.openai.com/usage",
+  );
+  for (const line of dashboards.lines) expect(partTones(line)).toEqual(["label", "muted"]);
 
   const enabled = buildDialogView(input({ codexEnabled: true, codex: codexOk([window()]) }));
   expect(enabled.sections.map((s) => s.heading)).toEqual([
@@ -672,22 +749,25 @@ it("buildDialogView: quota section comes first; local stats are second and label
 
 it("buildDialogView: local section distinguishes loading, data, empty, and error", () => {
   const loading = buildDialogView(input({})).sections[1];
-  expect(loading.lines.includes("Reading local usage from OpenCode…")).toBeTruthy();
+  expect(lineIncludes(loading.lines, "Reading local usage from OpenCode…")).toBeTruthy();
 
   const withData = buildDialogView(input({ local: localOk() })).sections[1];
   expect(withData.lines.length).toBe(7); // 6 stat lines + scope note
-  expect(withData.lines[0].startsWith("Input: ")).toBeTruthy();
-  expect(withData.lines[5]).toBe(`Estimated cost: $1.23`);
+  expect(joinParts(withData.lines[0]).startsWith("Input: ")).toBeTruthy();
+  expect(joinParts(withData.lines[5])).toBe(`Estimated cost: $1.23`);
+  // Parameter names are base; the recorded values are muted.
+  expect(partTones(withData.lines[0])).toEqual(["label", "muted"]);
+  expect(partTones(withData.lines[5])).toEqual(["label", "muted"]);
 
   const empty = buildDialogView(
     input({ local: localOk({ hasData: false, modelCount: 0, costUSD: 0 }) }),
   ).sections[1];
-  expect(empty.lines.includes("No recorded OpenAI usage in the last 30 days.")).toBeTruthy();
+  expect(lineIncludes(empty.lines, "No recorded OpenAI usage in the last 30 days.")).toBeTruthy();
 
   const error = buildDialogView(
     input({ local: { ok: false, reason: "error", error: new Error("boom") } }),
   ).sections[1];
-  expect(error.lines.includes("Couldn't read local usage from OpenCode.")).toBeTruthy();
+  expect(lineIncludes(error.lines, "Couldn't read local usage from OpenCode.")).toBeTruthy();
 });
 
 it("buildDialogView: codex lines carry pct, used, and the full reset; failures are named", () => {
@@ -698,14 +778,19 @@ it("buildDialogView: codex lines carry pct, used, and the full reset; failures a
     }),
   ).sections[0];
   expect(ok.lines.length).toBe(2); // note + window line
-  expect(ok.lines[1]).toMatch(/^primary: 72% remaining · 28% used · resets in 1h \(.+\)$/);
+  expect(joinParts(ok.lines[1])).toMatch(
+    /^primary: 72% remaining · 28% used · resets in 1h \(.+\)$/,
+  );
+  // Label base; remaining and used values in the severity color; separators
+  // and the reset clause muted.
+  expect(partTones(ok.lines[1])).toEqual(["label", "ok", "muted", "ok", "muted"]);
 
   const failed = buildDialogView(
     input({ codexEnabled: true, codex: { ok: false, reason: "http-error" } }),
   ).sections[0];
-  expect(failed.lines.includes("Quota unavailable")).toBeTruthy();
+  expect(lineIncludes(failed.lines, "Quota unavailable")).toBeTruthy();
   expect(
-    failed.lines.includes("The quota endpoint returned an unexpected HTTP error."),
+    lineIncludes(failed.lines, "The quota endpoint returned an unexpected HTTP error."),
   ).toBeTruthy();
 });
 
@@ -716,9 +801,10 @@ it("buildDialogView: dialog reuses the formatted used text (no reformatting)", (
       codex: codexOk([window({ usedPercent: 0.4, resetsAt: HOUR_LATER_SEC })]),
     }),
   ).sections[0];
-  expect(ok.lines[1]).toBe(
+  expect(joinParts(ok.lines[1])).toBe(
     `primary: 99.6% remaining · 0.4% used · resets in 1h (${en.formatDateTime(HOUR_LATER_SEC)})`,
   );
+  expect(partTones(ok.lines[1])).toEqual(["label", "ok", "muted", "ok", "muted"]);
 });
 
 it("buildDialogView: updatedAt only for a successful quota snapshot", () => {
