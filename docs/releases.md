@@ -52,6 +52,10 @@ and point OpenCode at the extracted folder.
    the release commit, and pushed to `origin` — the mirror then carries it
    to GitHub.
 
+   When preparing the release, also check that the version-pinned install
+   and uninstall examples in the [README](../README.md) match the new
+   version.
+
 2. **Check and land on `main`** through the normal review process. Run the
    gate, commit the version change — the `package.json` and
    `package-lock.json` updates, e.g. `chore(release): 1.2.3` — and land it
@@ -97,32 +101,42 @@ and point OpenCode at the extracted folder.
    **Source code (zip / tar.gz)** archives. Install from the archive using
    the [README → Install](../README.md#install) steps.
 
-6. **Hand off the landing page update** — only after step 5 has verified
-   that the release for this tag and its required **Source code** archives
-   are actually published:
+6. **Offer the landing page review (opt-in)** — grounded on step 5: only
+   after the `Release` workflow run succeeded and the exact public GitHub
+   release with both **Source code** archives is verified:
 
-   - Remind the maintainer that the project landing page needs to point at
-     the newly published release.
-   - Ask the maintainer to **manually provide the location of the landing
-     page repository** (a checkout or clone path) for this release. Never
-     guess, search for, reuse a prior path, or cache one: the location is
-     requested fresh for each release, and this repository stores nothing
-     about that other repository — no identity, URLs, paths, remotes, or
-     other identifying details, and no integration or automation.
-   - If the location has not been provided, stop here and report the hand
-     off as **pending**.
-   - Once the location is supplied, work **only in that provided site
-     checkout**:
+   - Ask the maintainer whether the project landing page should be reviewed
+     and updated for this release.
+   - If the answer is no or unknown, skip the review or report it as
+     **pending**, and do not open any site checkout.
+   - If the answer is yes, ask for the location of the landing page
+     repository checkout for this release — and the target page or route if
+     it is not clear — unless one has already been provided for the current
+     release. Never guess, search for, or reuse a location from a prior
+     release: it is requested fresh for each release, and this repository
+     stores nothing about that other repository — no identity, URLs, paths,
+     remotes, or other identifying details, and no integration or
+     automation. If it cannot be provided for this release, stop and report
+     the review as **pending**.
+   - Work **only in the provided site checkout**:
      1. Follow that repository's own instructions for making changes.
-     2. Inspect where its download buttons get their URLs.
-     3. Update the version-pinned links there to the exact verified
-        matching files for the newly published tag — the actual published
-        artifacts/archives (the automatic **Source code** archives of the
-        release page), not assumed binaries or invented names.
-     4. Verify all affected links resolve and run the relevant site checks
+     2. Review the page for material that no longer matches the release:
+        compare the new tag with the previous public release (when one is
+        available) and check the tagged README, the release notes, and the
+        published downloads against the page's wording and versions, its
+        described behavior and data, install/configuration/compatibility
+        notes, screenshots and other assets, version and download links,
+        and other pertinent references.
+     3. Replace assets only with accurate ones that match the release, and
+        report any missing asset instead of inventing one.
+     4. Change only the stale material on that page and its necessary
+        assets; update version-pinned links to the exact verified published
+        archives — the actual **Source code** files of the release page,
+        not assumed binaries or invented names.
+     5. Verify all affected links resolve and run the relevant site checks
         of that repository.
-     5. Report any missing or unverified download instead of guessing a
-        replacement URL.
+     6. Report the outcome: what changed, any remaining or unverified
+        issues, and explicitly say when nothing needs changing.
    - Do not commit, push, or deploy the site checkout as part of this
      procedure; leave its changes in its working tree for its own
      maintainer.

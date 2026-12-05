@@ -6,12 +6,12 @@ This is a totally free, open source and privacy first plugin.
 
 That's how the plugin looks in the sidepanel:
 <div align="center">
-  <img src="docs/resources/sidepanel.png" alt="Plugin displaying user usage in the side panel" width="600">
+  <img src="docs/resources/sidepanel.png" alt="Sidebar with ChatGPT quota bars and reset times" width="372">
 </div>
 
 In the condensed view, the plugin will display the most restrictive data. That's how the plugin looks in a condensed window size:
 <div align="center">
-  <img src="docs/resources/condensed.png" alt="Plugin displaying user usage in the condensed window" width="900">
+  <img src="docs/resources/condensed.png" alt="Compact line with the most restrictive quota window" width="773">
 </div>
 
 Run `/openai-use` for quota details and a separate 30-day summary of the
@@ -19,7 +19,7 @@ OpenAI tokens and estimated costs recorded by the connected OpenCode server.
 The server's usage estimates are separate from ChatGPT quota and billing.
 This is how it looks:
 <div align="center">
-  <img src="docs/resources/usage-window.png" alt="Usage window triggered by command" width="900">
+  <img src="docs/resources/usage-window.png" alt="/openai-use dialog with quota and separate local usage" width="754">
 </div>
 
 > **Compatibility:** OpenCode **2.2.3 or later** (the 2.x line; tested on

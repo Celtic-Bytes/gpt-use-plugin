@@ -76,6 +76,7 @@ At the end of a task, suggest a commit message the maintainer can copy and use.
   no trailing period, and a `BREAKING CHANGE` footer (or `!` after the type or scope) when the
   change breaks compatibility. Suggested commit messages use this format.
 
-- When handling a publication or verified release (tagging, release
-  verification, or the post-release handoff), follow the maintainer workflow
-  in [docs/releases.md](docs/releases.md).
+- When preparing, tagging, or verifying a release, follow the maintainer
+  workflow in [docs/releases.md](docs/releases.md). After a verified public
+  release, ask the maintainer whether to review or update the project landing
+  page; the opt-in procedure is documented there.
