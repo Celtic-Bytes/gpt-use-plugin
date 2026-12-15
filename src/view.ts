@@ -21,8 +21,10 @@
  * - Reset lines are factual: a future reset shows the countdown, a past
  *   one says so explicitly (no fabricated countdown or new quota), and a
  *   missing timestamp says the reset time is unavailable. The sidebar and
- *   compact line use the concise form (no absolute time); only the details
- *   dialog shows the full form with the absolute reset time.
+ *   the compact line stay concise (no absolute time): the compact line
+ *   carries the countdown or the past indicator in parentheses and omits
+ *   them entirely when no reset is reported; only the details dialog shows
+ *   the full form with the absolute reset time.
  * - Each usable sidebar window stacks two rows: the period label with the
  *   muted metadata line (used percentage plus the concise reset) above the
  *   fixed bar and its right-aligned remaining percentage. Severity is
@@ -96,9 +98,10 @@ export interface WindowView {
   /** Sidebar metadata line: "0.4% used · resets in 1h 42min". Empty for an
    * unknown window (its header already says "unknown"). No absolute time. */
   readonly metaLine: string;
-  /** Concise factual reset clause for the sidebar metadata line and the
-   * compact summary: countdown (future), concise "reported reset passed"
-   * (past), or "reset time unavailable" (missing). No absolute time. */
+  /** Concise factual reset clause for the sidebar metadata line: countdown
+   * (future), concise "reported reset passed" (past), or "reset time
+   * unavailable" (missing). No absolute time. The compact line renders its
+   * own parenthesized clause from the source timestamp instead. */
   readonly resetShort: string;
   /** Full factual reset line for the details dialog: countdown + absolute
    * time (future), "Reported reset passed (time)" (past), or "Reset time
@@ -366,8 +369,9 @@ export function buildSidebarView(input: ViewInput): SidebarView {
   };
 }
 
-/** Maximum length (characters) of the compact line including the command
- * hint; the hint is appended only while the combined line fits. */
+/** Maximum length (characters) of the compact unavailable fallback line
+ * including its command hint; the hint is appended only while the combined
+ * line fits. The successful quota line carries no hint and no length cap. */
 export const COMPACT_MAX_LEN = 64;
 
 /** Append the command hint when the combined line still fits. */
@@ -376,63 +380,56 @@ function withCommand(text: string, localizer: Localizer): string {
   return candidate.length <= COMPACT_MAX_LEN ? candidate : text;
 }
 
-/** Total rendered length of a styled line (the joined part texts). */
-function joinedLength(parts: readonly TextPart[]): number {
-  let len = 0;
-  for (const part of parts) len += part.text.length;
-  return len;
-}
-
 /**
- * Build the compact one-line summary as styled parts: the most restrictive
- * usable quota window (localized label prefix in the base style, the
- * localized "left" percentage alone in the severity color, the concise
- * reset and the command hint muted), else a concise localized "quota
- * unavailable" prompt (a single muted part). Local OpenCode-recorded stats
- * are never substituted for the remaining quota. The joined text and the
- * fallback are unchanged: the command hint is kept whenever possible, and
- * when the combined line no longer fits within {@link COMPACT_MAX_LEN}, the
- * reset clause is dropped before the hint.
+ * Build the compact one-line summary as styled parts: one segment per
+ * reported window with a usable percentage, in adapter order (primary then
+ * secondary), with dynamically reported labels and durations — the
+ * localized label prefix in the base style, the bare remaining percentage
+ * alone in the window's severity color, and the reset in parentheses (a
+ * direct future countdown, or the localized past-reset indicator for a past
+ * or equal timestamp; no parentheses at all when no reset is reported) in
+ * the muted style. Windows are separated by a single space; the line
+ * carries no command hint. Unknown windows are omitted, a real 0% stays
+ * distinct from unknown, and local OpenCode-recorded stats are never
+ * substituted for the remaining quota. When no window is usable the line
+ * falls back to the concise localized "quota unavailable" prompt (with its
+ * command hint, capped by {@link COMPACT_MAX_LEN}).
  */
 export function buildCompactView(input: ViewInput): CompactView {
   const { codex, codexEnabled, now, localizer } = input;
   const barWidth = Math.min(24, Math.max(8, Math.round(input.barWidth ?? DEFAULT_BAR_WIDTH)));
 
   if (codexEnabled && codex?.ok) {
-    const windows = codex.data.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
-    const worst = mostRestrictive(windows);
-    if (worst && worst.remainingPct !== null) {
-      const pct = formatPctValue(worst.remainingPct, localizer);
-      const hint = localizer.t("command");
-      // The label prefix carries its localized colon; the percentage phrase
-      // alone takes the severity color; the reset clause and the command
-      // hint are muted. The joined text matches the pre-styling line.
-      const labelPart: TextPart = {
-        text: localizer.tf("compactLabelPrefix", { label: worst.label }),
-        tone: "label",
-      };
-      const leftPart: TextPart = { text: localizer.tf("compactLeft", { pct }), tone: worst.level };
-      const resetPart: TextPart = { text: ` · ${worst.resetShort}`, tone: "muted" };
-      const hintPart: TextPart = { text: ` · ${hint}`, tone: "muted" };
-      const noReset: TextPart[] = [labelPart, leftPart];
-      // Candidates in priority order: reset + hint, hint only, reset only,
-      // bare line. The first that fits wins, so the reset clause is always
-      // dropped before the command hint.
-      const candidates: TextPart[][] = [noReset];
-      if (worst.resetShort !== localizer.t("resetUnavailableShort")) {
-        candidates.unshift([labelPart, leftPart, resetPart]);
-      }
-      // With the hint first for each base, then without: [reset+hint,
-      // hint-only, reset-only, bare] (or the last two when the window has
-      // no reset info).
-      const ordered = [...candidates.map((base) => [...base, hintPart]), ...candidates];
-      let parts = candidates[candidates.length - 1];
-      for (const candidate of ordered) {
-        if (joinedLength(candidate) <= COMPACT_MAX_LEN) {
-          parts = candidate;
-          break;
+    const views = codex.data.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
+    const worst = mostRestrictive(views);
+    if (worst) {
+      const parts: TextPart[] = [];
+      codex.data.windows.forEach((source, index) => {
+        const view = views[index];
+        // Unknown windows are omitted entirely: never a "0%", never a
+        // placeholder beside the known ones.
+        if (view.remainingPct === null) return;
+        if (parts.length > 0) parts.push({ text: " ", tone: "muted" });
+        parts.push({
+          text: localizer.tf("compactLabelPrefix", { label: view.label }),
+          tone: "label",
+        });
+        parts.push({
+          text: localizer.tf("compactPct", { pct: formatPctValue(view.remainingPct, localizer) }),
+          tone: view.level,
+        });
+        if (source.resetsAt !== undefined) {
+          // Factual reset in parentheses, computed from the source
+          // timestamp (never parsed from a localized string): a direct
+          // future countdown, or the localized past indicator for a past or
+          // equal timestamp — never a fabricated countdown.
+          const diffMs = source.resetsAt * 1000 - now;
+          const clause =
+            diffMs <= 0 ? localizer.t("resetPassedShort") : localizer.formatDuration(diffMs);
+          parts.push({ text: ` (${clause})`, tone: "muted" });
         }
-      }
+      });
+      // The aggregate level keeps the most-restrictive pick.
       return { parts, level: worst.level };
     }
   }

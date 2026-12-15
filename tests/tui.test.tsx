@@ -685,8 +685,10 @@ it("collapses the populated quota block on triangle or title click and restores 
     expect(rowA(composers.captureCharFrame())).not.toContain("Quota unavailable");
 
     // The quota read lands: the block renders expanded with its full body.
+    // The margin keeps the reset countdown stable ("2h") for the compact
+    // line assertions after unmount (see RESET_MARGIN_SEC).
     fetchDeferred.resolve(
-      new Response(JSON.stringify(quotaPayload(Math.floor(Date.now() / 1000) + 7200)), {
+      new Response(JSON.stringify(quotaPayload(Math.floor(Date.now() / 1000) + RESET_MARGIN_SEC)), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -723,7 +725,7 @@ it("collapses the populated quota block on triangle or title click and restores 
     expect(headerRow).toContain("(/openai-use)");
     expect(countOf(frame, "/openai-use")).toBe(1);
     // Collapsing does not reveal the mounted session's compact summary.
-    expect(rowA(composers.captureCharFrame())).not.toContain("57.5% left");
+    expect(rowA(composers.captureCharFrame())).not.toContain("57.5%");
 
     // Click on the title (the same hit target): the block expands again.
     await sidebar.mockMouse.click(titleX, frame.split("\n").indexOf(headerRow));
@@ -738,8 +740,8 @@ it("collapses the populated quota block on triangle or title click and restores 
     // line, now that the read has landed).
     await sidebar.dispose();
     renderRoots.splice(renderRoots.indexOf(sidebar), 1);
-    await composers.waitFor(() => rowA(composers.captureCharFrame()).includes("57.5% left"));
-    expect(rowA(composers.captureCharFrame())).toContain("57.5% left");
+    await composers.waitFor(() => rowA(composers.captureCharFrame()).includes("5h: 57.5% (2h)"));
+    expect(rowA(composers.captureCharFrame())).toContain("5h: 57.5% (2h)");
   } finally {
     teardownOnce?.();
   }
@@ -919,12 +921,14 @@ it("sidebar: heading carries the faint command hint; windows stack label+meta ab
 });
 
 // ---------------------------------------------------------------------------
-// 7) Compact line colors: the period label stays base, the remaining
-//    percentage alone carries the severity color, and the reset clause and
-//    command hint are muted; the unavailable line is fully muted.
+// 7) Compact line colors: each window's label prefix stays base, its bare
+//    remaining percentage alone carries the severity color, and the
+//    parenthesized reset is muted; two windows with different severities
+//    share one line, separated by a single space. The success line carries
+//    no command hint; the unavailable line is fully muted (with its hint).
 // ---------------------------------------------------------------------------
 
-it("compact: label base, percentage by severity, reset and hint muted", async () => {
+it("compact: label base, each percentage by its severity, reset muted, no hint", async () => {
   const theme = makeTheme();
   const severityColor = (name: "error" | "warning" | "success"): RGBA =>
     name === "error"
@@ -932,11 +936,11 @@ it("compact: label base, percentage by severity, reset and hint muted", async ()
       : name === "warning"
         ? theme.text.feedback.warning.base
         : theme.text.feedback.success.base;
-  // used percent -> remaining percent text and expected severity color.
+  // used percent -> bare remaining percent text and expected severity color.
   const cases = [
-    { used: 95, left: "5% left", color: "error" },
-    { used: 72, left: "28% left", color: "warning" },
-    { used: 10, left: "90% left", color: "success" },
+    { used: 95, pct: "5%", color: "error" },
+    { used: 72, pct: "28%", color: "warning" },
+    { used: 10, pct: "90%", color: "success" },
   ] as const;
 
   for (const testCase of cases) {
@@ -961,15 +965,16 @@ it("compact: label base, percentage by severity, reset and hint muted", async ()
         ),
       );
       await composer.renderOnce();
-      const frame = await composer.waitForFrame((f) => f.includes("left"));
+      const frame = await composer.waitForFrame((f) => f.includes("5h:"));
       const captured = composer.captureSpans();
-      // The rendered text stays equivalent to the pre-styling line (same
-      // most-restrictive pick, same fallback order, same 64-char budget).
-      expect(frame).toContain(`5h: ${testCase.left} · resets in 1h · /openai-use`);
+      // The rendered text stays equivalent to the pre-styling line: label
+      // prefix, bare percentage, parenthesized countdown — and no command
+      // hint on a successful quota.
+      expect(frame).toContain(`5h: ${testCase.pct} (1h)`);
+      expect(frame).not.toContain("/openai-use");
       expect(fgIs(spanExact(captured, "5h: "), theme.text.base)).toBe(true);
-      expect(fgIs(spanExact(captured, testCase.left), severityColor(testCase.color))).toBe(true);
-      expect(fgIs(spanContaining(captured, "resets in 1h"), theme.text.muted)).toBe(true);
-      expect(fgIs(spanContaining(captured, "/openai-use"), theme.text.muted)).toBe(true);
+      expect(fgIs(spanExact(captured, testCase.pct), severityColor(testCase.color))).toBe(true);
+      expect(fgIs(spanContaining(captured, "(1h)"), theme.text.muted)).toBe(true);
       await composer.dispose();
       renderRoots.splice(renderRoots.indexOf(composer), 1);
     } finally {
@@ -1001,6 +1006,52 @@ it("compact: label base, percentage by severity, reset and hint muted", async ()
     expect(frame).toContain("Quota unavailable · /openai-use");
     expect(fgIs(spanContaining(captured, "Quota unavailable"), theme.text.muted)).toBe(true);
     expect(fgIs(spanContaining(captured, "/openai-use"), theme.text.muted)).toBe(true);
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("compact: two windows with different severities share one line, each percent in its own color", async () => {
+  const theme = makeTheme();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // Two reported windows: 5h at 42.5% used (57.5% remaining, ok) resetting
+  // in 2h, and 7d at 72% used (28% remaining, warn) resetting in 6d 23h.
+  vi.stubGlobal("fetch", (async () =>
+    jsonResponse(
+      twoWindowPayload(Math.floor(Date.now() / 1000) + RESET_MARGIN_SEC),
+    )) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+    const composer = track(
+      await testRender(
+        () => <box flexDirection="column">{harness.composer.render({ sessionID: "A" })}</box>,
+        { width: 60, height: 4 },
+      ),
+    );
+    await composer.renderOnce();
+    const frame = await composer.waitForFrame((f) => f.includes("57.5%"));
+    const captured = composer.captureSpans();
+    // One line, adapter order (primary then secondary), one space between
+    // the windows, no command hint.
+    expect(frame).toContain("5h: 57.5% (2h) 7d: 28% (6d 23h)");
+    expect(frame).not.toContain("/openai-use");
+    // Each label prefix base; each remaining percent alone in its own
+    // severity color (5h ok -> success, 7d warn -> warning); the
+    // parenthesized countdowns and the separator muted.
+    expect(fgIs(spanExact(captured, "5h: "), theme.text.base)).toBe(true);
+    expect(fgIs(spanExact(captured, "57.5%"), theme.text.feedback.success.base)).toBe(true);
+    expect(fgIs(spanContaining(captured, "(2h)"), theme.text.muted)).toBe(true);
+    expect(fgIs(spanExact(captured, "7d: "), theme.text.base)).toBe(true);
+    expect(fgIs(spanExact(captured, "28%"), theme.text.feedback.warning.base)).toBe(true);
+    expect(fgIs(spanContaining(captured, "(6d 23h)"), theme.text.muted)).toBe(true);
   } finally {
     teardownOnce?.();
   }

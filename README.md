@@ -9,10 +9,12 @@ That's how the plugin looks in the sidepanel:
   <img src="docs/resources/sidepanel.png" alt="Sidebar with ChatGPT quota bars and reset times" width="372">
 </div>
 
-In the condensed view, the plugin will display the most restrictive data. That's how the plugin looks in a condensed window size:
-<div align="center">
-  <img src="docs/resources/condensed.png" alt="Compact line with the most restrictive quota window" width="773">
-</div>
+Above the composer, the compact line lists every reported quota window —
+period label, remaining percentage, and reset countdown:
+
+```text
+5h: 58% (3h 40min) 7d: 40% (3d 16h)
+```
 
 Run `/openai-use` for quota details and a separate 30-day summary of the
 OpenAI tokens and estimated costs recorded by the connected OpenCode server.

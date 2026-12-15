@@ -57,8 +57,8 @@ const en = {
   unknown: "unknown",
   resetNow: "any moment",
   resetUnavailable: "Reset time unavailable",
-  /** Concise inline variant for the sidebar metadata line and the compact
-   * summary (no absolute time). */
+  /** Concise inline variant for the sidebar metadata line (no absolute
+   * time). The compact line omits a missing reset entirely instead. */
   resetUnavailableShort: "reset time unavailable",
   resetPassed: "Reported reset passed",
   /** Concise inline variant for the sidebar metadata line and the compact
@@ -91,11 +91,13 @@ const en = {
   dashboardApi: "API usage and billing: ",
   dashboardApiUrl: "https://platform.openai.com/usage",
   // Compact one-line summary (quota only; local stats are never
-  // substituted). Pieces of the one line: the localized label prefix
-  // (with its colon) and the percentage phrase; the renderer separates
-  // them from the reset clause and the command hint.
+  // substituted). Per reported window, in adapter order: the localized
+  // label prefix (with its colon) and the bare remaining percentage; the
+  // renderer adds the parenthesized reset (a direct countdown or the
+  // localized past-reset indicator) and separates the windows with a
+  // single space. The line carries no command hint.
   compactLabelPrefix: "{label}: ",
-  compactLeft: "{pct}% left",
+  compactPct: "{pct}%",
   // Duration units (never a calendar month: durations come from minute
   // windows and countdowns, so only day/hour/minute/second units exist)
   unitDay: "d",
@@ -193,8 +195,8 @@ const es: Record<CatalogKey, string> = {
   unknown: "desconocido",
   resetNow: "en cualquier momento",
   resetUnavailable: "Hora de reinicio no disponible",
-  /** Variante concisa para la línea de metadatos y el resumen compacto
-   * (sin hora absoluta). */
+  /** Variante concisa para la línea de metadatos (sin hora absoluta). El
+   * resumen compacto omite por completo un reinicio no informado. */
   resetUnavailableShort: "hora de reinicio no disponible",
   resetPassed: "El reinicio informado ya pasó",
   /** Variante concisa para la línea de metadatos y el resumen compacto
@@ -224,7 +226,7 @@ const es: Record<CatalogKey, string> = {
   dashboardApi: "Uso y facturación de la API: ",
   dashboardApiUrl: "https://platform.openai.com/usage",
   compactLabelPrefix: "{label}: ",
-  compactLeft: "{pct}% restante",
+  compactPct: "{pct}%",
   unitDay: "d",
   unitHour: "h",
   unitMinute: "min",
@@ -257,8 +259,8 @@ const fr: Record<CatalogKey, string> = {
   unknown: "inconnu",
   resetNow: "à tout moment",
   resetUnavailable: "Heure de réinitialisation indisponible",
-  /** Variante concise pour la ligne de métadonnées et le résumé compact
-   * (sans heure absolue). */
+  /** Variante concise pour la ligne de métadonnées (sans heure absolue). Le
+   * résumé compact omet complètement une réinitialisation non signalée. */
   resetUnavailableShort: "heure de réinitialisation indisponible",
   resetPassed: "Réinitialisation indiquée dépassée",
   /** Variante concise pour la ligne de métadonnées et le résumé compact
@@ -288,7 +290,7 @@ const fr: Record<CatalogKey, string> = {
   dashboardApi: "Utilisation et facturation de l'API : ",
   dashboardApiUrl: "https://platform.openai.com/usage",
   compactLabelPrefix: "{label} : ",
-  compactLeft: "{pct}% restant",
+  compactPct: "{pct}%",
   unitDay: "j",
   unitHour: "h",
   unitMinute: "min",

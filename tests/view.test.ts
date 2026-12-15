@@ -259,10 +259,20 @@ it("parser -> view: real main quota 0.4% (5h) and 29.5% (7d) keep unrounded valu
   expect(sevenD.usedText).toBe("29.5% used");
   expect(sevenD.metaLine).toBe("29.5% used · resets in 6d 23h");
 
-  // Compact: the most restrictive usable window (smallest remaining: 7d).
+  // Compact: every known window in reported order (5h then 7d), each with
+  // its own severity color and a parenthesized countdown, one space between
+  // the windows, and no command hint on a successful quota.
   const compact = buildCompactView(input({ codexEnabled: true, codex }));
-  expect(joinParts(compact.parts)).toBe("7d: 70.5% left · resets in 6d 23h · /openai-use");
-  expect(partTones(compact.parts)).toEqual(["label", "ok", "muted", "muted"]);
+  expect(joinParts(compact.parts)).toBe("5h: 99.6% (1h 42min) 7d: 70.5% (6d 23h)");
+  expect(partTones(compact.parts)).toEqual([
+    "label",
+    "ok",
+    "muted",
+    "muted",
+    "label",
+    "ok",
+    "muted",
+  ]);
   expect(compact.level).toBe("ok");
 
   // Dialog: the same formatted numbers, with the full reset line. The label
@@ -296,8 +306,8 @@ it("parser -> view: 99.6% used (5h) renders 0.4% remaining, not an exact edge", 
   expect(fiveH.filledCells).toBe(0); // round(0.4/100*20) = round(0.08)
   expect(fiveH.metaLine).toBe("99.6% used · resets in 1h 42min");
   const compact = buildCompactView(input({ codexEnabled: true, codex }));
-  expect(joinParts(compact.parts)).toBe("5h: 0.4% left · resets in 1h 42min · /openai-use");
-  expect(partTones(compact.parts)).toEqual(["label", "low", "muted", "muted"]);
+  expect(joinParts(compact.parts)).toBe("5h: 0.4% (1h 42min)");
+  expect(partTones(compact.parts)).toEqual(["label", "low", "muted"]);
   expect(compact.level).toBe("low");
 });
 
@@ -519,23 +529,41 @@ it("sidebar and compact: the unavailable state is localized (en/es/fr) and carri
 it("buildCompactView: the styled line joins identically in every locale", () => {
   const es = createLocalizer("es");
   const fr = createLocalizer("fr");
-  // One 7d window at 29.5% used, resetting in an hour: the joined parts
-  // reproduce the pre-styling line in each locale (the fr label prefix and
-  // the es/fr percentage phrasing included), with the label in the base
-  // style, the percentage in the severity color, and the reset clause and
-  // command hint muted.
+  const nowSec = Math.floor(NOW / 1000);
+  // Two reported windows: 5h at 0.4% used (fractional percentage) resetting
+  // in 1h 42min, and 7d at 29.5% used resetting in an hour — exercising the
+  // locale decimal separators, the localized duration units, and the fr
+  // label prefix's punctuation. The joined parts reproduce the pre-styling
+  // line in each locale: label prefix base, each percentage alone in its
+  // severity color, the parenthesized countdowns and the single-space
+  // separator muted.
   const codex = codexOk([
-    window({ usedPercent: 29.5, windowDurationMins: 10_080, resetsAt: HOUR_LATER_SEC }),
+    window({ usedPercent: 0.4, windowDurationMins: 300, resetsAt: nowSec + 102 * 60 }),
+    window({
+      limitId: "w2",
+      role: "secondary",
+      usedPercent: 29.5,
+      windowDurationMins: 10_080,
+      resetsAt: HOUR_LATER_SEC,
+    }),
   ]);
   const expected = [
-    [en, "7d: 70.5% left · resets in 1h · /openai-use"],
-    [es, "7d: 70,5% restante · se reinicia en 1h · /openai-use"],
-    [fr, "7j : 70,5% restant · réinitialisation dans 1h · /openai-use"],
+    [en, "5h: 99.6% (1h 42min) 7d: 70.5% (1h)"],
+    [es, "5h: 99,6% (1h 42min) 7d: 70,5% (1h)"],
+    [fr, "5h : 99,6% (1h 42min) 7j : 70,5% (1h)"],
   ] as const;
   for (const [localizer, line] of expected) {
     const compact = buildCompactView(input({ codexEnabled: true, codex, localizer }));
     expect(joinParts(compact.parts)).toBe(line);
-    expect(partTones(compact.parts)).toEqual(["label", "ok", "muted", "muted"]);
+    expect(partTones(compact.parts)).toEqual([
+      "label",
+      "ok",
+      "muted",
+      "muted",
+      "label",
+      "ok",
+      "muted",
+    ]);
     expect(compact.level).toBe("ok");
   }
 });
@@ -610,7 +638,43 @@ it("buildSidebarView: the heading hint always carries the command", () => {
 
 // ---------------------------------------------------------------- compact
 
-it("buildCompactView: most restrictive codex window first, with the concise reset", () => {
+it("buildCompactView: the reported two-window sample renders label, percent, (countdown) per window", () => {
+  // The user-reported quotas through the real adapter parser: a 5h window
+  // at 42% used (58% remaining) resetting in 3h 40min, and a 7d window at
+  // 60% used (40% remaining) resetting in 3d 16h. Adapter order (primary
+  // then secondary), dynamically reported labels and durations.
+  const nowSec = Math.floor(NOW / 1000);
+  const windows = parsePayload(
+    {
+      used_percent: 42,
+      limit_window_seconds: 18_000,
+      reset_at: nowSec + 3 * 3600 + 40 * 60,
+    },
+    {
+      used_percent: 60,
+      limit_window_seconds: 604_800,
+      reset_at: nowSec + 3 * 86_400 + 16 * 3600,
+    },
+  );
+  const view = buildCompactView(input({ codexEnabled: true, codex: codexOk(windows) }));
+  expect(joinParts(view.parts)).toBe("5h: 58% (3h 40min) 7d: 40% (3d 16h)");
+  // Each remaining percent alone in its own severity color (58% ok, 40%
+  // warn); the label prefixes base; the parenthesized countdowns and the
+  // single-space separator muted.
+  expect(partTones(view.parts)).toEqual([
+    "label",
+    "ok",
+    "muted",
+    "muted",
+    "label",
+    "warn",
+    "muted",
+  ]);
+  // The aggregate level keeps the most-restrictive pick (40% remaining).
+  expect(view.level).toBe("warn");
+});
+
+it("buildCompactView: every known window renders in reported order with its own severity", () => {
   const view = buildCompactView(
     input({
       codexEnabled: true,
@@ -620,17 +684,69 @@ it("buildCompactView: most restrictive codex window first, with the concise rese
       ]),
     }),
   );
-  expect(joinParts(view.parts)).toBe("b: 28% left · resets in 1h · /openai-use");
-  expect(partTones(view.parts)).toEqual(["label", "warn", "muted", "muted"]);
+  // Window "a" has no reset timestamp: no parentheses. One space between
+  // the windows, no command hint, and the aggregate level is still the most
+  // restrictive window ("b", 28% remaining).
+  expect(joinParts(view.parts)).toBe("a: 90% b: 28% (1h)");
+  expect(partTones(view.parts)).toEqual(["label", "ok", "muted", "label", "warn", "muted"]);
   expect(view.level).toBe("warn");
 });
 
-it("buildCompactView: window without reset info drops the reset clause but keeps the hint", () => {
+it("buildCompactView: a window without a reset timestamp omits the parentheses", () => {
   const view = buildCompactView(
     input({ codexEnabled: true, codex: codexOk([window({ usedPercent: 28 })]) }),
   );
-  expect(joinParts(view.parts)).toBe("primary: 72% left · /openai-use");
-  expect(partTones(view.parts)).toEqual(["label", "ok", "muted"]);
+  expect(joinParts(view.parts)).toBe("primary: 72%");
+  expect(partTones(view.parts)).toEqual(["label", "ok"]);
+});
+
+it("buildCompactView: a past or equal reset shows the localized past indicator, not a countdown", () => {
+  const nowSec = Math.floor(NOW / 1000);
+  const past = buildCompactView(
+    input({
+      codexEnabled: true,
+      codex: codexOk([window({ usedPercent: 28, resetsAt: nowSec - 60 })]),
+    }),
+  );
+  expect(joinParts(past.parts)).toBe("primary: 72% (reported reset passed)");
+  expect(partTones(past.parts)).toEqual(["label", "ok", "muted"]);
+  expect(!joinParts(past.parts).includes("resets in")).toBeTruthy();
+
+  // An equal timestamp is not a countdown either: the same past indicator.
+  const equal = buildCompactView(
+    input({
+      codexEnabled: true,
+      codex: codexOk([window({ usedPercent: 28, resetsAt: nowSec })]),
+    }),
+  );
+  expect(joinParts(equal.parts)).toBe("primary: 72% (reported reset passed)");
+});
+
+it("buildCompactView: unknown windows are omitted without disturbing the known ones", () => {
+  // Known window first: the unknown one adds nothing (no trailing space).
+  const knownFirst = buildCompactView(
+    input({
+      codexEnabled: true,
+      codex: codexOk([
+        window({ role: "primary", usedPercent: 72, resetsAt: HOUR_LATER_SEC }),
+        window({ role: "secondary", usedPercent: null }),
+      ]),
+    }),
+  );
+  expect(joinParts(knownFirst.parts)).toBe("primary: 28% (1h)");
+  expect(knownFirst.level).toBe("warn");
+
+  // Unknown window first: the known one starts the line (no leading space).
+  const unknownFirst = buildCompactView(
+    input({
+      codexEnabled: true,
+      codex: codexOk([
+        window({ role: "primary", usedPercent: null }),
+        window({ limitId: "w2", role: "secondary", usedPercent: 72, windowDurationMins: 10_080 }),
+      ]),
+    }),
+  );
+  expect(joinParts(unknownFirst.parts)).toBe("7d: 28%");
 });
 
 it("buildCompactView: all-unknown windows never fall back to local stats", () => {
@@ -659,8 +775,8 @@ it("buildCompactView: a real 0% remaining differs from unknown (and from local s
   const zero = buildCompactView(
     input({ codexEnabled: true, codex: codexOk([window({ usedPercent: 100 })]), local: localOk() }),
   );
-  expect(joinParts(zero.parts)).toBe("primary: 0% left · /openai-use");
-  expect(partTones(zero.parts)).toEqual(["label", "low", "muted"]);
+  expect(joinParts(zero.parts)).toBe("primary: 0%");
+  expect(partTones(zero.parts)).toEqual(["label", "low"]);
   expect(zero.level).toBe("low");
 
   const unknown = buildCompactView(
@@ -676,29 +792,22 @@ it("buildCompactView: a real 0% remaining differs from unknown (and from local s
   expect(unknown.level).toBe("unknown");
 });
 
-it("buildCompactView: the command hint is kept by dropping the reset first, then the line", () => {
-  // 40-char label: with the reset clause the line no longer fits the hint,
-  // so the reset is dropped while the hint is kept (the line is 64 chars).
-  const longLabel = "a".repeat(40);
+it("buildCompactView: the success line carries no command hint and is never truncated", () => {
+  // The success line has no 64-char budget and no command hint: even a label
+  // too long for the old fallback cap renders in full (the old budget logic
+  // would have dropped the reset clause and then the hint).
+  const longLabel = "a".repeat(56);
   const view = buildCompactView(
     input({
       codexEnabled: true,
       codex: codexOk([window({ limitName: longLabel, usedPercent: 72, resetsAt: HOUR_LATER_SEC })]),
     }),
   );
-  expect(joinParts(view.parts)).toBe(`${longLabel}: 28% left · /openai-use`);
-  expect(joinParts(view.parts).length).toBe(64);
-  expect(partTones(view.parts)).toEqual(["label", "warn", "muted"]);
-  expect(!joinParts(view.parts).includes("resets in")).toBeTruthy();
-
-  // A label too long for the hint drops the hint last.
-  const longer = "b".repeat(48);
-  const view2 = buildCompactView(
-    input({ codexEnabled: true, codex: codexOk([window({ limitName: longer, usedPercent: 72 })]) }),
-  );
-  expect(joinParts(view2.parts)).toBe(`${longer}: 28% left`);
-  expect(partTones(view2.parts)).toEqual(["label", "warn"]);
-  expect(!joinParts(view2.parts).includes("/openai-use")).toBeTruthy();
+  const line = joinParts(view.parts);
+  expect(line).toBe(`${longLabel}: 28% (1h)`);
+  expect(line.length).toBeGreaterThan(64);
+  expect(!line.includes("/openai-use")).toBeTruthy();
+  expect(!line.includes("resets in")).toBeTruthy();
 });
 
 // ---------------------------------------------------------------- dialog
