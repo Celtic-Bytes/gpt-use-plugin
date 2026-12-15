@@ -1,9 +1,9 @@
 # Publishing a release
 
 How maintainers publish a GitHub release for `opencode-openai-use`. The
-release is the install path documented in the [README](../README.md#install):
-users download the automatic **Source code** archive from the release page
-and point OpenCode at the extracted folder.
+release is what users install from, through the options documented in the
+[README](../README.md#install): the recommended tag-pinned Git package, and
+the manual **Source code** archive or clone alternatives.
 
 ## How it works
 
@@ -58,12 +58,14 @@ and point OpenCode at the extracted folder.
 
 2. **Check and land on `main`** through the normal review process. Run the
    gate, commit the version change — the `package.json` and
-   `package-lock.json` updates, e.g. `chore(release): 1.2.3` — and land it
-   on `main` as you normally do (branch and pull request or direct push):
+   `package-lock.json` updates together with the version-pinned
+   [README](../README.md) examples checked in step 1, e.g.
+   `chore(release): 1.2.3` — and land it on `main` as you normally do
+   (branch and pull request or direct push):
 
    ```sh
    npm run check
-   git add package.json package-lock.json
+   git add package.json package-lock.json README.md
    git commit -m "chore(release): 1.2.3"
    ```
 

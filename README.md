@@ -9,8 +9,9 @@ That's how the plugin looks in the sidepanel:
   <img src="docs/resources/sidepanel.png" alt="Sidebar with ChatGPT quota bars and reset times" width="372">
 </div>
 
-Above the composer, the compact line lists every reported quota window —
-period label, remaining percentage, and reset countdown:
+Above the composer, the compact line shows each quota window with a
+reported percentage: the remaining percentage in a severity color, and the
+reset in parentheses when one is available:
 
 ```text
 5h: 58% (3h 40min) 7d: 40% (3d 16h)
@@ -66,7 +67,7 @@ Select one of the following:
 #### Git package (recommended)
 
 ```sh
-opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.3.0'
+opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.4.0'
 ```
 
 OpenCode fetches the tagged release with its built-in installer (which needs
@@ -185,7 +186,7 @@ sidebar itself (the setting and toggle above control the whole sidebar).
    package, run:
 
    ```sh
-   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.3.0'
+   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.4.0'
    ```
 
    For the GitHub Release or Local option, delete the entry from the
