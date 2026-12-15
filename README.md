@@ -16,6 +16,10 @@ period label, remaining percentage, and reset countdown:
 5h: 58% (3h 40min) 7d: 40% (3d 16h)
 ```
 
+<div align="center">
+  <img src="docs/resources/condensed.png" alt="Compact line above the composer with ChatGPT quota windows and reset countdowns" width="773">
+</div>
+
 Run `/openai-use` for quota details and a separate 30-day summary of the
 OpenAI tokens and estimated costs recorded by the connected OpenCode server.
 The server's usage estimates are separate from ChatGPT quota and billing.
