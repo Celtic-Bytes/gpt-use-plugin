@@ -165,10 +165,10 @@ export default Plugin.define({
       };
     };
 
-    // ---- quota data loading (opted-in only): deduplicated, bounded,
-    // isolated. Never reads local stats and never delays on them. The
-    // credential seam is the official SDK client: the stored ChatGPT
-    // connection, never a file or an environment variable.
+    // ---- quota data loading (runs automatically while enabled):
+    // deduplicated, bounded, isolated. Never reads local stats and never
+    // delays on them. The credential seam is the official SDK client: the
+    // stored ChatGPT connection, never a file or an environment variable.
     let quotaInFlight = false;
     let quotaActive: AbortController | null = null;
     // Epoch ms until which attempts are spaced out by the retry backoff
@@ -516,8 +516,10 @@ export default Plugin.define({
       render: (input): JSX.Element => <CompactWidget sessionID={input.sessionID} />,
     });
 
-    // ---- lifecycle: initial load + periodic refresh for the opted-in
-    // quota only; local stats are fetched on demand by the details dialog.
+    // ---- lifecycle: initial load + periodic refresh for the quota —
+    // automatic while enabled (a legacy explicit `codexQuota: false` still
+    // disables them); local stats are fetched on demand by the details
+    // dialog.
     let timer: ReturnType<typeof setInterval> | undefined;
     if (codexEnabled) {
       void refreshQuota(false);

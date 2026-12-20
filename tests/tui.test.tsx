@@ -573,7 +573,7 @@ it("hides only the mounted session's composer when the sidebar mounts, and resto
 //    request/result is applied, and each slot disposer is actually called.
 // ---------------------------------------------------------------------------
 
-it("runs the opt-in initial + periodic reads and tears down cleanly (timer, cancellation, no late work)", async () => {
+it("runs the automatic initial + periodic reads and tears down cleanly (timer, cancellation, no late work)", async () => {
   vi.useFakeTimers();
   const baseNow = Date.now();
 
@@ -602,7 +602,8 @@ it("runs the opt-in initial + periodic reads and tears down cleanly (timer, canc
       harness.teardown();
     };
 
-    // Initial opt-in read fired and completed (stubbed fetch, valid payload).
+    // The initial automatic read fired and completed (stubbed fetch, valid
+    // payload).
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.credentialCalls.current).toBe(1);
     expect(fetchCalls).toBe(1);
