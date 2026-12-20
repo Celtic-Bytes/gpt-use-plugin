@@ -8,6 +8,7 @@ import {
   parseUsagePayload,
   readCodexQuota,
   resolveQuotaCredential,
+  scanQuotaCredentials,
   type CodexQuotaReadOptions,
   type CodexQuotaResult,
 } from "../src/codex.ts";
@@ -108,6 +109,63 @@ it("resolveQuotaCredential: a stored non-active credential still works", () => {
 it("resolveQuotaCredential: accountID is trimmed, never leaked with padding", () => {
   const c = entry({ value: oauthValue({ metadata: { accountID: ` ${ACCOUNT_ID} ` } }) });
   expect(resolveQuotaCredential([c])).toEqual({ access: ACCESS_TOKEN, accountID: ACCOUNT_ID });
+});
+
+// ---- scanQuotaCredentials (pure) --------------------------------------------
+//
+// Same selection as resolveQuotaCredential (active compatible first, then
+// the first compatible), plus the factual classification of an unusable
+// stored state.
+
+it("scanQuotaCredentials: resolves the active compatible credential", () => {
+  const inactive = entry({ active: false, value: oauthValue({ access: "other" }) });
+  const scan = scanQuotaCredentials([inactive, entry({ active: true })]);
+  expect(scan).toEqual({
+    kind: "resolved",
+    credential: { access: ACCESS_TOKEN, accountID: ACCOUNT_ID },
+  });
+});
+
+it("scanQuotaCredentials: an empty list is no-openai-login", () => {
+  expect(scanQuotaCredentials([])).toEqual({ kind: "no-openai-login" });
+});
+
+it("scanQuotaCredentials: only foreign integrations are no-openai-login", () => {
+  const scan = scanQuotaCredentials([
+    entry({ integrationID: "anthropic" }),
+    entry({ integrationID: "google" }),
+  ]);
+  expect(scan).toEqual({ kind: "no-openai-login" });
+});
+
+it("scanQuotaCredentials: openai API-key entries only are api-key-only", () => {
+  const scan = scanQuotaCredentials([entry({ value: { type: "key" as const, key: "sk-x" } })]);
+  expect(scan).toEqual({ kind: "api-key-only" });
+});
+
+it("scanQuotaCredentials: unusable oauth entries are incompatible-oauth", () => {
+  const scans = [
+    scanQuotaCredentials([entry({ value: oauthValue({ metadata: undefined }) })]),
+    scanQuotaCredentials([entry({ value: oauthValue({ metadata: { accountID: 42 } }) })]),
+    scanQuotaCredentials([entry({ value: oauthValue({ metadata: { accountID: "   " } }) })]),
+    scanQuotaCredentials([entry({ value: oauthValue({ access: "" }) })]),
+  ];
+  for (const scan of scans) expect(scan).toEqual({ kind: "incompatible-oauth" });
+});
+
+it("scanQuotaCredentials: incompatible oauth is prioritized over api-key-only", () => {
+  const scan = scanQuotaCredentials([
+    entry({ value: { type: "key" as const, key: "sk-x" } }),
+    entry({ value: oauthValue({ metadata: undefined }) }),
+  ]);
+  expect(scan).toEqual({ kind: "incompatible-oauth" });
+});
+
+it("scanQuotaCredentials: openai entries in no known compatible form stay no-compatible-credential", () => {
+  const scan = scanQuotaCredentials([
+    entry({ value: { type: "external" as const, methodID: "ext" as never } }),
+  ]);
+  expect(scan).toEqual({ kind: "no-compatible-credential" });
 });
 
 // ---- parseUsagePayload (pure) ---------------------------------------------
@@ -221,7 +279,7 @@ it("read: no credential seam fails closed without fetching", async () => {
   expect(calls.length).toBe(0);
 });
 
-it("read: a credential list failure is a network error", async () => {
+it("read: a credential list failure is credential-lookup-failed, not a network error", async () => {
   const { fn, calls } = fakeFetch(() => json({}));
   const result = await read({
     fetch: fn,
@@ -229,17 +287,40 @@ it("read: a credential list failure is a network error", async () => {
       throw new Error("rpc down");
     },
   });
-  expect(result).toEqual({ ok: false, reason: "network-error" });
+  expect(result).toEqual({ ok: false, reason: "credential-lookup-failed" });
   expect(calls.length).toBe(0);
 });
 
-it("read: no compatible stored credential", async () => {
+it("read: stored credentials without an OpenAI login report no-openai-login", async () => {
   const { fn, calls } = fakeFetch(() => json({}));
   const result = await read({
     fetch: fn,
     listCredentials: async () => [entry({ integrationID: "anthropic" })],
   });
-  expect(result).toEqual({ ok: false, reason: "no-compatible-credential" });
+  expect(result).toEqual({ ok: false, reason: "no-openai-login" });
+  expect(calls.length).toBe(0);
+});
+
+it("read: an API-key-only OpenAI setup reports api-key-only", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [entry({ value: { type: "key" as const, key: "sk-x" } })],
+  });
+  expect(result).toEqual({ ok: false, reason: "api-key-only" });
+  expect(calls.length).toBe(0);
+});
+
+it("read: an unusable stored OAuth credential reports incompatible-oauth (over key-only)", async () => {
+  const { fn, calls } = fakeFetch(() => json({}));
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [
+      entry({ value: { type: "key" as const, key: "sk-x" } }),
+      entry({ value: oauthValue({ metadata: undefined }) }),
+    ],
+  });
+  expect(result).toEqual({ ok: false, reason: "incompatible-oauth" });
   expect(calls.length).toBe(0);
 });
 
@@ -292,6 +373,73 @@ it("read: tokens never appear in the result", async () => {
   expect(!serialized.includes("refresh-token-secret")).toBeTruthy();
 });
 
+// ---- readCodexQuota: account selection seam ---------------------------------
+
+it("read: the account seam is notified with the account id only, before the request", async () => {
+  const order: string[] = [];
+  const { fn } = fakeFetch(() => {
+    order.push("fetch");
+    return json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } });
+  });
+  const accountIds: string[] = [];
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [entry()],
+    onAccountSelected: (accountID) => {
+      accountIds.push(accountID);
+      order.push("account");
+    },
+  });
+  expect(result.ok).toBe(true);
+  expect(accountIds).toEqual([ACCOUNT_ID]);
+  // Notified before the request is issued, exactly once per read.
+  expect(order).toEqual(["account", "fetch"]);
+});
+
+it("read: the account seam never receives the token and stays out of the result", async () => {
+  const seen: string[] = [];
+  const { fn } = fakeFetch(() =>
+    json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }),
+  );
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [entry()],
+    onAccountSelected: (accountID) => seen.push(accountID),
+  });
+  expect(seen).toEqual([ACCOUNT_ID]);
+  expect(!seen.join(",").includes(ACCESS_TOKEN)).toBeTruthy();
+  // The result carries only normalized windows: not even the account id.
+  expect(!JSON.stringify(result).includes(ACCOUNT_ID)).toBeTruthy();
+});
+
+it("read: a throwing account seam never fails the read", async () => {
+  const { fn } = fakeFetch(() =>
+    json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }),
+  );
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [entry()],
+    onAccountSelected: () => {
+      throw new Error("seam bug");
+    },
+  });
+  expect(result.ok).toBe(true);
+});
+
+it("read: the account seam is not called when no credential resolves", async () => {
+  const { fn } = fakeFetch(() => json({}));
+  let calls = 0;
+  const result = await read({
+    fetch: fn,
+    listCredentials: async () => [entry({ integrationID: "anthropic" })],
+    onAccountSelected: () => {
+      calls += 1;
+    },
+  });
+  expect(result).toEqual({ ok: false, reason: "no-openai-login" });
+  expect(calls).toBe(0);
+});
+
 // ---- readCodexQuota: HTTP failures -----------------------------------------
 
 it("read: 401 is auth-failed with exactly one request (no refresh, no retry)", async () => {
@@ -319,8 +467,21 @@ it("read: 429 is rate-limited", async () => {
   });
 });
 
-it("read: any other non-2xx is http-error", async () => {
+it("read: 5xx is server-error (its own transient category)", async () => {
   const { fn } = fakeFetch(() => json({}, 500));
+  expect(await read({ fetch: fn, listCredentials: async () => [entry()] })).toEqual({
+    ok: false,
+    reason: "server-error",
+  });
+  const { fn: fn502 } = fakeFetch(() => json({}, 502));
+  expect(await read({ fetch: fn502, listCredentials: async () => [entry()] })).toEqual({
+    ok: false,
+    reason: "server-error",
+  });
+});
+
+it("read: other non-2xx responses are http-error", async () => {
+  const { fn } = fakeFetch(() => json({}, 404));
   expect(await read({ fetch: fn, listCredentials: async () => [entry()] })).toEqual({
     ok: false,
     reason: "http-error",
@@ -395,11 +556,26 @@ it("read: malformed JSON is invalid-response", async () => {
   });
 });
 
-it("read: JSON without recognizable windows is invalid-response", async () => {
+it("read: JSON in an unrecognized shape is malformed-payload", async () => {
   const { fn } = fakeFetch(() => json({ credits: { has_credits: false } }));
   expect(await read({ fetch: fn, listCredentials: async () => [entry()] })).toEqual({
     ok: false,
-    reason: "invalid-response",
+    reason: "malformed-payload",
+  });
+});
+
+it("read: a recognized rate_limit without any usable window is no-quota-data", async () => {
+  const { fn } = fakeFetch(() => json({ rate_limit: {} }));
+  expect(await read({ fetch: fn, listCredentials: async () => [entry()] })).toEqual({
+    ok: false,
+    reason: "no-quota-data",
+  });
+  const { fn: fnNulls } = fakeFetch(() =>
+    json({ rate_limit: { primary_window: null, secondary_window: null } }),
+  );
+  expect(await read({ fetch: fnNulls, listCredentials: async () => [entry()] })).toEqual({
+    ok: false,
+    reason: "no-quota-data",
   });
 });
 

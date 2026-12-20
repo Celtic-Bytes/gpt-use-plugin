@@ -1,7 +1,7 @@
 # ChatGPT sign-in and quota retrieval
 
 This document explains how the plugin retrieves ChatGPT quota windows and how they differ from
-OpenCode usage statistics. To enable and configure the feature, see the
+OpenCode usage statistics. For setup and configuration, see the
 [README](../README.md#install-local-package).
 
 ## OpenCode handles sign-in
@@ -12,12 +12,16 @@ refreshes its tokens when needed. The plugin does not read the database or crede
 it does not refresh tokens itself: a separate refresh could invalidate the credential OpenCode
 stores.
 
-With `codexQuota: true`, [`refreshQuota`](../src/tui.tsx) lists credentials from the connected
-OpenCode server through `context.client.credential.list({ signal })`. In
+Quota reads run automatically once installed (the former `codexQuota` option
+is no longer part of the normal setup; a legacy explicit `false` still
+disables the reads). [`refreshQuota`](../src/tui.tsx) lists
+credentials from the connected OpenCode server through
+`context.client.credential.list({ signal })`. In
 [`resolveQuotaCredential`](../src/codex.ts), the plugin considers only `oauth` entries for the
 `openai` integration with a non-empty access token and `metadata.accountID`. It prefers the active
-account if it meets those requirements; otherwise, it selects the first compatible entry. This
-does not change the account OpenCode uses to run models.
+account if it meets those requirements; otherwise, it selects the first compatible entry. These
+selection rules are unchanged across versions, and they do not change the account OpenCode uses to
+run models.
 
 Credentials created through `chatgpt-browser` or `chatgpt-headless` can include that account ID.
 OpenCode 2.4.2 labels these methods
@@ -42,11 +46,45 @@ used, window duration, and reset time. It calculates the remaining percentage fr
 percentage; a missing value is not treated as zero. Each window's duration comes from the
 response, not its position. The plugin does not display additional per-model or code-review limits.
 
-When enabled, the TUI reads quota on startup and roughly every 90 seconds. Opening `/openai-use`
-also triggers a refresh if there is no successful reading or if the last one is more than
-15 seconds old, without starting a second request while one is already in progress. If usable
-quota data is unavailable, the sidebar and compact line show "Quota unavailable" instead of
-estimating it from local usage.
+When quota reads are active, the TUI reads quota on startup and roughly every 90
+seconds. Opening `/openai-use` also triggers a refresh if there is no successful
+reading or if the last one is more than 15 seconds old, without starting a
+second request while one is already in progress. A failed or data-less state
+never falls back to local usage: the sidebar and compact line show a specific
+localized state instead — the initial loading line, the disabled line, a short
+failure reason (with the /connect → OpenAI → Codex guidance for the
+login-related states), or the "no usable data" line — while the details dialog
+carries the full reason.
+
+## Failure diagnosis, retries, and stale readings
+
+Every failure maps to its own factual reason — never a raw error, never an
+invented cause: no stored ChatGPT login, an API-key-only credential, a stored
+ChatGPT sign-in the credential scan cannot use (`scanQuotaCredentials` reports
+the factual credential category; it does not identify the sign-in method), an
+unreadable stored login, a rejected or expired
+token, endpoint access denied, rate limiting, a server error, an unexpected
+HTTP error, a timeout, a network error, an unrecognized response, a malformed
+payload, or "no usable quota windows".
+
+The last successful reading is retained — with its original timestamp and a
+visible stale marking ("Stale · last read … ago") — only across the first two
+consecutive **transient** failures (network, timeout, 429, 5xx) of the same
+confirmed ChatGPT account. The third consecutive transient failure, an account
+switch, any non-transient failure, and any failure without a prior success show
+the reason immediately and clear the retained data; a snapshot of another or an
+unconfirmed account is never shown. Retained windows whose reset has passed are
+never rendered — not even between retries — and a real 0% remaining is never
+dropped by age.
+
+After three consecutive transient failures, attempts are spaced out with a
+bounded backoff (180 seconds, then doubling, capped at 10 minutes) that neither
+the periodic refresh nor the dialog's forced one bypasses; the failure itself
+is always displayed immediately when it settles, never deferred. A successful
+read always replaces the retained data and resets the counters. The account id
+is used only for this same-account comparison inside the plugin: it never
+appears in any rendered output, result, or log. The policy lives in the pure,
+offline-tested [`src/quota-state.ts`](../src/quota-state.ts) helper.
 
 ## What local usage means
 

@@ -21,10 +21,13 @@ server's 30-day local usage.
 ## Layout
 
 - `src/tui.tsx` — plugin entry: OpenTUI slots, the `/openai-use` command, and lifecycle (refresh
-  loop, dialog).
+  loop, retry backoff, stale-expiry scheduling, dialog).
 - `src/view.ts` — pure presentation model (sidebar, compact line, dialog views).
+- `src/quota-state.ts` — pure quota-state transitions: fresh/stale/failure display policy, bounded
+  same-account retention, reset-boundary filtering.
 - `src/usage.ts` — session-stats adapter: 30-day usage recorded by the connected server.
-- `src/codex.ts` — opt-in ChatGPT quota adapter: stored-login credential and usage endpoint.
+- `src/codex.ts` — ChatGPT quota adapter (enabled by default: option omitted or `true`, an explicit
+  `false` disables): stored-login credential and usage endpoint.
 - `src/i18n.ts` — locale catalogs and localizer. **When changing UI text, update every catalog**
   (parity with English is type-enforced).
 - `src/ids.ts` — stable identifiers.
@@ -32,8 +35,10 @@ server's 30-day local usage.
 
 ## Core contracts
 
-- The sidebar and compact line show **only the actual quota** or the localized "quota
-  unavailable" state — never substitute local usage for the remaining quota.
+- The sidebar and compact line show **only the actual quota** or a specific localized state — initial
+  loading, disabled, a short failure reason (with /connect guidance for the login-related states), or
+  "no usable data" — and retained stale data is always visibly marked with its age; never substitute
+  local usage for the remaining quota. The full failure reason lives in the `/openai-use` dialog.
 - Local usage is what the connected server recorded: an estimate of recorded activity, not quota
   or billing — shown only in the `/openai-use` details dialog, labeled separate from the quota.
 - Access the stored ChatGPT login only through the OpenCode SDK client: no credential files, no

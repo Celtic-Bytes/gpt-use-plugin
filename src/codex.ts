@@ -11,7 +11,9 @@
  * unavailable" state and never invents data.
  *
  * Design constraints (binding):
- * - Enabled exclusively by the caller (plugin option `codexQuota: true`).
+ * - Enabled exclusively by the caller: the plugin runs the read
+ *   automatically; the legacy `codexQuota` option is still honored (an
+ *   explicit `false` disables it).
  * - Credentials come only from OpenCode's own stored connections, via the
  *   official SDK client seam (`client.credential.list()`). No credential
  *   files, no environment scraping, no login flows, no prompt or model
@@ -22,9 +24,13 @@
  *   break the user's login. An expired or rejected access token is
  *   reported as `auth-failed`; OpenCode renews the stored token on the next
  *   OpenAI model call, after which the periodic read succeeds.
- * - Fresh data only. On any failure the previous snapshot must not be shown
- *   (callers clear it). No raw plan, credit, email, user, or account
- *   details are retained; only normalized quota windows.
+ * - Fresh data only. The adapter itself returns only fresh results: any
+ *   retention of a previous snapshot across failures is the caller's
+ *   explicit, bounded policy (see quota-state.ts), never implicit here. No
+ *   raw plan, credit, email, user, or account details are retained; only
+ *   normalized quota windows (the selected account id may be announced to
+ *   the caller's optional internal seam for private comparisons, but it
+ *   never enters results or rendered data).
  * - The access token is held in memory for a single request; it is never
  *   returned in results, logged, or persisted by this module.
  */
@@ -39,17 +45,34 @@ export const DEFAULT_DEADLINE_MS = 6000;
 /** Maximum accepted response size, in bytes. */
 export const MAX_RESPONSE_BYTES = 256 * 1024;
 
-/** Why the quota read did not produce fresh data. */
+/**
+ * Why the quota read did not produce fresh data. Every reason is a factual
+ * category of the failure (never an invented cause): the credential states
+ * distinguish "no OpenAI login stored at all", "only an API key stored",
+ * and "an OAuth login stored but unusable for the read" (prioritized over
+ * the key-only state when both are present); the request states distinguish
+ * the auth/permission/rate/server/http failures, cancellation, and the
+ * payload guards. `no-compatible-credential` stays the fail-closed result
+ * when no credential seam was provided (or none of the stored entries fit
+ * any known compatible form).
+ */
 export type CodexQuotaReason =
   | "disabled"
   | "no-compatible-credential"
+  | "no-openai-login"
+  | "api-key-only"
+  | "incompatible-oauth"
+  | "credential-lookup-failed"
   | "auth-failed"
   | "access-denied"
   | "rate-limited"
+  | "server-error"
   | "http-error"
   | "timeout"
   | "network-error"
-  | "invalid-response";
+  | "invalid-response"
+  | "malformed-payload"
+  | "no-quota-data";
 
 /**
  * Role of a window inside the main rate-limit bucket. `wham/usage` reports
@@ -101,15 +124,37 @@ export interface QuotaCredential {
 }
 
 /**
- * Pick the OpenCode-stored ChatGPT login usable for the quota read: an
- * `openai` OAuth credential whose metadata carries a non-empty
- * `accountID` string. The active credential is preferred, but any stored
- * compatible one works (the read never changes model routing). Returns
- * undefined when none exists; never throws.
+ * Outcome of scanning the stored credentials for a usable quota login:
+ * either the selected compatible credential, or the factual reason none
+ * could be selected. The negative states are distinguished so the UI can
+ * give specific guidance (sign in through Codex, or the read cannot use an
+ * API-key-only setup) instead of one generic failure — and never invent a
+ * cause beyond what the stored metadata shows:
+ * - `no-openai-login`: no `openai` integration entry is stored at all.
+ * - `incompatible-oauth`: an `openai` OAuth entry exists but none of them
+ *   is usable for the read (missing/empty `accountID` or access token).
+ *   Prioritized over `api-key-only` when both forms are present.
+ * - `api-key-only`: `openai` entries exist, but only in the API-key form
+ *   (no OAuth entry at all).
+ * - `no-compatible-credential`: `openai` entries exist in no known
+ *   compatible form.
  */
-export function resolveQuotaCredential(
-  entries: readonly CredentialEntry[],
-): QuotaCredential | undefined {
+export type QuotaCredentialScan =
+  | { readonly kind: "resolved"; readonly credential: QuotaCredential }
+  | { readonly kind: "no-openai-login" }
+  | { readonly kind: "incompatible-oauth" }
+  | { readonly kind: "api-key-only" }
+  | { readonly kind: "no-compatible-credential" };
+
+/**
+ * Scan the OpenCode-stored credentials for the ChatGPT login usable for the
+ * quota read: an `openai` OAuth credential whose metadata carries a non-empty
+ * `accountID` string. The active credential is preferred, but any stored
+ * compatible one works (the read never changes model routing); among equally
+ * preferred ones the first stored wins. When none is compatible, the scan
+ * reports the factual category of the stored entries. Never throws.
+ */
+export function scanQuotaCredentials(entries: readonly CredentialEntry[]): QuotaCredentialScan {
   let best: { access: string; accountID: string } | undefined;
   let bestActive = false;
   for (const entry of entries) {
@@ -130,7 +175,35 @@ export function resolveQuotaCredential(
       best = { access, accountID: trimmed };
     }
   }
-  return best;
+  if (best !== undefined) return { kind: "resolved", credential: best };
+
+  // Nothing resolved: classify the stored OpenAI entries (factual only).
+  let sawOpenai = false;
+  let sawOAuth = false;
+  let sawKey = false;
+  for (const entry of entries) {
+    if (entry.integrationID !== "openai") continue;
+    sawOpenai = true;
+    if (entry.value.type === "oauth") sawOAuth = true;
+    else if (entry.value.type === "key") sawKey = true;
+  }
+  if (!sawOpenai) return { kind: "no-openai-login" };
+  if (sawOAuth) return { kind: "incompatible-oauth" };
+  if (sawKey) return { kind: "api-key-only" };
+  return { kind: "no-compatible-credential" };
+}
+
+/**
+ * Pick the OpenCode-stored ChatGPT login usable for the quota read (active
+ * compatible preferred, then the first compatible one); undefined when none
+ * exists. Thin wrapper over {@link scanQuotaCredentials}, kept for callers
+ * that only need the credential and not the failure classification.
+ */
+export function resolveQuotaCredential(
+  entries: readonly CredentialEntry[],
+): QuotaCredential | undefined {
+  const scan = scanQuotaCredentials(entries);
+  return scan.kind === "resolved" ? scan.credential : undefined;
 }
 
 /** Clamp a reported percentage into [0, 100] (the endpoint can exceed 100
@@ -182,7 +255,8 @@ export function parseUsagePayload(raw: unknown): CodexQuotaWindow[] {
 }
 
 export interface CodexQuotaReadOptions {
-  /** Must be exactly `true` (plugin option `codexQuota: true`); otherwise the read is disabled. */
+  /** Must be exactly `true` (the plugin sets this while quota reads are
+   * active); otherwise the read is disabled. */
   readonly enabled?: boolean;
   /** Injectable credential seam (tests substitute a scripted list); the
    * TUI wires it to `client.credential.list({ signal })`. The shared
@@ -198,6 +272,16 @@ export interface CodexQuotaReadOptions {
   readonly deadlineMs?: number;
   /** Abort the in-flight read. */
   readonly signal?: AbortSignal;
+  /**
+   * Internal, optional account-selection seam: called with the selected
+   * account id ONLY (never the access token or any other secret) right
+   * after the credential resolves and before the request is issued, so the
+   * caller can keep private same-account comparisons (e.g. retaining a
+   * last-good snapshot only while the account is confirmed unchanged). The
+   * id is for comparison inside the caller only: it never enters results or
+   * rendered data. Best-effort: a throwing callback never fails the read.
+   */
+  readonly onAccountSelected?: (accountID: string) => void;
 }
 
 /** Map an HTTP status to a failure reason (2xx handled by the caller). */
@@ -205,6 +289,9 @@ function reasonForStatus(status: number): CodexQuotaReason {
   if (status === 401) return "auth-failed";
   if (status === 403) return "access-denied";
   if (status === 429) return "rate-limited";
+  // Server-side failures are their own (transient) category, distinct from
+  // the other non-2xx responses.
+  if (status >= 500) return "server-error";
   return "http-error";
 }
 
@@ -212,13 +299,16 @@ function reasonForStatus(status: number): CodexQuotaReason {
  * Read fresh ChatGPT quota windows for the OpenCode-stored ChatGPT login.
  *
  * Sequence: list stored credentials via the injected seam, pick the
- * compatible one, then a single GET to {@link USAGE_ENDPOINT} with the
- * access token, the account id, and the official client's user agent.
- * Redirections are refused, the body must be JSON within the size cap, and
- * the deadline bounds the whole request. On 401 the read fails as
- * `auth-failed` without retrying: OpenCode renews the stored token on its
- * next OpenAI model call (see module header). Never throws; resolves with a
- * typed result, and never leaks tokens into the result.
+ * compatible one (classifying unusable stored states factually: no OpenAI
+ * login, API-key-only, or incompatible OAuth), then a single GET to
+ * {@link USAGE_ENDPOINT} with the access token, the account id, and the
+ * official client's user agent. When an account-selection seam is provided
+ * it is notified of the selected account id (id only, never the token)
+ * right before the request. Redirections are refused, the body must be JSON
+ * within the size cap, and the deadline bounds the whole request. On 401 the
+ * read fails as `auth-failed` without retrying: OpenCode renews the stored
+ * token on its next OpenAI model call (see module header). Never throws;
+ * resolves with a typed result, and never leaks tokens into the result.
  */
 export async function readCodexQuota(
   options: CodexQuotaReadOptions = {},
@@ -258,23 +348,54 @@ export async function readCodexQuota(
   });
 
   // The async work: credential lookup, then the single GET, with all the
-  // response guards. It re-checks the shared signal after EVERY await — the
-  // credential list, the response, and the body — so a late result never
-  // advances past a cancellation (a late fetch must not have its body read,
-  // a late body must not be encoded or parsed). One outer guard maps every
-  // failure — a rejecting lookup, a transport failure (DNS, TLS, refused
-  // connection, redirected request, an abort landing on fetch or the body
-  // read), or an unexpected runtime error — to a typed reason; this never
-  // throws.
+  // response guards. The lookup has its own failure category (the seam
+  // itself failing); a cancellation still maps to timeout/network-error.
+  // After the lookup: the credential scan classifies an unusable stored
+  // state factually, the selected account id is announced (best-effort, id
+  // only) before the request, and the payload guards distinguish an
+  // unrecognized shape from a recognized rate_limit with no window. It
+  // re-checks the shared signal after EVERY await — the credential list,
+  // the response, and the body — so a late result never advances past a
+  // cancellation (a late fetch must not have its body read, a late body
+  // must not be encoded or parsed). One outer guard maps every remaining
+  // failure — a transport failure (DNS, TLS, refused connection, redirected
+  // request, an abort landing on fetch or the body read), or an unexpected
+  // runtime error — to a typed reason; this never throws.
   const operation = (async (): Promise<CodexQuotaResult> => {
+    let entries: readonly CredentialEntry[];
     try {
-      const entries = await listCredentials(controller.signal);
-      // Cancelled while the lookup was in flight: settle now; a late
-      // credential list must not advance into a request.
-      if (controller.signal.aborted) return cancelled();
+      entries = await listCredentials(controller.signal);
+    } catch {
+      // The credential seam itself failed (an RPC down, a hung lookup that
+      // was NOT cancelled): a factual category of its own, distinct from a
+      // request transport failure. A cancellation still settles as before.
+      return controller.signal.aborted
+        ? cancelled()
+        : { ok: false, reason: "credential-lookup-failed" };
+    }
+    // Cancelled while the lookup was in flight: settle now; a late
+    // credential list must not advance into a request.
+    if (controller.signal.aborted) return cancelled();
 
-      const credential = resolveQuotaCredential(entries);
-      if (credential === undefined) return { ok: false, reason: "no-compatible-credential" };
+    try {
+      const scan = scanQuotaCredentials(entries);
+      // No usable stored login: the factual category renders (no OpenAI
+      // login, API-key-only setup, or an unusable OAuth credential).
+      if (scan.kind !== "resolved") return { ok: false, reason: scan.kind };
+      const credential = scan.credential;
+
+      // Announce the selected account (id only — never the token) BEFORE
+      // the request, so the caller can keep private same-account
+      // comparisons. Best-effort: an internal notification seam must never
+      // fail the read.
+      const onAccountSelected = options.onAccountSelected;
+      if (onAccountSelected !== undefined) {
+        try {
+          onAccountSelected(credential.accountID);
+        } catch {
+          // Intentionally ignored; see above.
+        }
+      }
 
       const response = await fetchFn(USAGE_ENDPOINT, {
         method: "GET",
@@ -313,7 +434,23 @@ export async function readCodexQuota(
         return { ok: false, reason: "invalid-response" };
       }
       const windows = parseUsagePayload(payload);
-      if (windows.length === 0) return { ok: false, reason: "invalid-response" };
+      if (windows.length === 0) {
+        // The JSON parsed but holds no usable window: distinguish an
+        // unrecognized payload shape from a recognized `rate_limit` object
+        // that simply reports no window (both stay data-less, never a
+        // fabricated quota).
+        const rateLimit =
+          typeof payload === "object" && payload !== null
+            ? (payload as Record<string, unknown>).rate_limit
+            : undefined;
+        return {
+          ok: false,
+          reason:
+            typeof rateLimit === "object" && rateLimit !== null
+              ? "no-quota-data"
+              : "malformed-payload",
+        };
+      }
       // The deadline may have fired while the body was being read; a late
       // success must not be presented as a fresh read.
       if (controller.signal.aborted) return cancelled();

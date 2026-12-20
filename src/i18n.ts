@@ -66,7 +66,11 @@ const en = {
   resetPassedShort: "reported reset passed",
   resetsIn: "resets in {duration}",
   noQuotaData: "The ChatGPT account reported no quota windows.",
-  reasonDisabled: "ChatGPT quota is disabled. Enable it with the plugin option codexQuota: true.",
+  /** Stale marking with age, shown wherever retained (stale) data renders —
+   * the data is never presented as fresh. */
+  staleNote: "Stale · last read {age} ago",
+  reasonDisabled:
+    "ChatGPT quota reads are disabled. Remove the codexQuota option from your plugin settings to enable them again.",
   reasonNoCompatibleCredential:
     "No compatible ChatGPT login found. In /connect, sign in to OpenAI with a Codex method (browser or headless) using the ChatGPT account you want to track.",
   reasonAuthFailed:
@@ -77,6 +81,39 @@ const en = {
   reasonTimeout: "The quota request timed out.",
   reasonNetworkError: "Network error while reading the quota.",
   reasonInvalidResponse: "The quota endpoint returned an unrecognized response.",
+  // Full texts for the remaining failure reasons (details dialog). Factual
+  // only: no invented cause, no raw errors, no false certainty about a 401.
+  reasonNoOpenaiLogin:
+    "No ChatGPT login is stored in OpenCode. In /connect, sign in to OpenAI with a Codex method (browser or device code) using the ChatGPT account you want to track.",
+  reasonApiKeyOnly:
+    "The stored OpenAI credential is an API key; the ChatGPT quota needs a Codex sign-in. In /connect, sign in to OpenAI with a Codex method (browser or device code).",
+  reasonIncompatibleOauth:
+    "The stored ChatGPT sign-in cannot be used for the quota. In /connect, sign in to OpenAI again with a Codex method (browser or device code) for the ChatGPT account you want to track.",
+  reasonCredentialLookupFailed:
+    "Couldn't read the stored ChatGPT login from OpenCode. Try again, or reconnect in /connect → OpenAI.",
+  reasonServerError: "The quota endpoint reported a server error (HTTP 5xx).",
+  reasonMalformedPayload: "The quota endpoint returned a payload the plugin does not recognize.",
+  // Specific short states for the sidebar/compact lines, replacing the
+  // single generic "quota unavailable" line: the credential states carry
+  // DISTINCT plain labels, each with the /connect → OpenAI → Codex
+  // guidance; every other state gets its own concise reason. Visible labels
+  // avoid jargon (no "endpoint").
+  stateLoading: "Reading ChatGPT quota…",
+  stateDisabledShort: "ChatGPT quota disabled",
+  reasonNoOpenaiLoginShort: "No ChatGPT login: /connect → OpenAI → Codex",
+  reasonApiKeyOnlyShort: "API key only stored: /connect → OpenAI → Codex",
+  reasonIncompatibleOauthShort: "ChatGPT login unusable: /connect → OpenAI → Codex",
+  reasonSignInShort: "Sign in with ChatGPT: /connect → OpenAI → Codex",
+  reasonAuthFailedShort: "ChatGPT login rejected or expired",
+  reasonAccessDeniedShort: "Quota access denied",
+  reasonRateLimitedShort: "Quota rate-limited",
+  reasonServerErrorShort: "Quota server error",
+  reasonHttpErrorShort: "Unexpected quota error",
+  reasonTimeoutShort: "Quota read timed out",
+  reasonNetworkErrorShort: "Network error reading the quota",
+  reasonCredentialLookupFailedShort: "Stored ChatGPT login unavailable",
+  reasonInvalidResponseShort: "Unrecognized quota response",
+  reasonNoQuotaDataShort: "No usable quota data",
   quotaUnavailable: "Quota unavailable",
   // Errors
   errorStats: "Couldn't read local usage from OpenCode.",
@@ -204,8 +241,9 @@ const es: Record<CatalogKey, string> = {
   resetPassedShort: "reinicio informado ya pasó",
   resetsIn: "se reinicia en {duration}",
   noQuotaData: "La cuenta de ChatGPT no informa de ventanas de cuota.",
+  staleNote: "Obsoleta · última lectura hace {age}",
   reasonDisabled:
-    "La cuota de ChatGPT está desactivada. Actívala con la opción del plugin codexQuota: true.",
+    "Las lecturas de cuota de ChatGPT están desactivadas. Elimina la opción codexQuota de la configuración del plugin para volver a activarlas.",
   reasonNoCompatibleCredential:
     "No se encontró un inicio de sesión de ChatGPT compatible. En /connect, inicia sesión en OpenAI con un método Codex (navegador o headless) usando la cuenta de ChatGPT que quieres seguir.",
   reasonAuthFailed:
@@ -216,6 +254,32 @@ const es: Record<CatalogKey, string> = {
   reasonTimeout: "La petición de cuota superó el tiempo límite.",
   reasonNetworkError: "Error de red al leer la cuota.",
   reasonInvalidResponse: "El endpoint de cuota devolvió una respuesta no reconocida.",
+  reasonNoOpenaiLogin:
+    "No hay ningún inicio de sesión de ChatGPT guardado en OpenCode. En /connect, inicia sesión en OpenAI con un método Codex (navegador o código de dispositivo) usando la cuenta de ChatGPT que quieres seguir.",
+  reasonApiKeyOnly:
+    "La credencial de OpenAI guardada es una clave de API; la cuota de ChatGPT necesita un inicio de sesión Codex. En /connect, inicia sesión en OpenAI con un método Codex (navegador o código de dispositivo).",
+  reasonIncompatibleOauth:
+    "El inicio de sesión de ChatGPT guardado no se puede usar para la cuota. En /connect, vuelve a iniciar sesión en OpenAI con un método Codex (navegador o código de dispositivo) para la cuenta de ChatGPT que quieres seguir.",
+  reasonCredentialLookupFailed:
+    "No se pudo leer el inicio de sesión de ChatGPT guardado desde OpenCode. Inténtalo de nuevo, o vuelve a conectar en /connect → OpenAI.",
+  reasonServerError: "El endpoint de cuota informó de un error del servidor (HTTP 5xx).",
+  reasonMalformedPayload: "El endpoint de cuota devolvió un contenido que el plugin no reconoce.",
+  stateLoading: "Leyendo la cuota de ChatGPT…",
+  stateDisabledShort: "Cuota de ChatGPT desactivada",
+  reasonNoOpenaiLoginShort: "Sin inicio de sesión de ChatGPT: /connect → OpenAI → Codex",
+  reasonApiKeyOnlyShort: "Solo hay una clave de API: /connect → OpenAI → Codex",
+  reasonIncompatibleOauthShort: "Inicio de sesión no utilizable: /connect → OpenAI → Codex",
+  reasonSignInShort: "Inicia sesión con ChatGPT: /connect → OpenAI → Codex",
+  reasonAuthFailedShort: "Inicio de sesión de ChatGPT rechazado o caducado",
+  reasonAccessDeniedShort: "Acceso a la cuota denegado",
+  reasonRateLimitedShort: "Peticiones de cuota limitadas",
+  reasonServerErrorShort: "Error de servidor de la cuota",
+  reasonHttpErrorShort: "Error HTTP inesperado de la cuota",
+  reasonTimeoutShort: "Tiempo de lectura de cuota agotado",
+  reasonNetworkErrorShort: "Error de red al leer la cuota",
+  reasonCredentialLookupFailedShort: "Inicio de sesión de ChatGPT guardado ilegible",
+  reasonInvalidResponseShort: "Respuesta de cuota no reconocida",
+  reasonNoQuotaDataShort: "Sin datos de cuota utilizables",
   quotaUnavailable: "Cuota no disponible",
   errorStats: "No se pudo leer el uso local desde OpenCode.",
   dashboardsHeading: "Paneles oficiales",
@@ -268,8 +332,9 @@ const fr: Record<CatalogKey, string> = {
   resetPassedShort: "réinitialisation indiquée dépassée",
   resetsIn: "réinitialisation dans {duration}",
   noQuotaData: "Le compte ChatGPT ne renvoie aucune fenêtre de quota.",
+  staleNote: "Obsolète · dernière lecture il y a {age}",
   reasonDisabled:
-    "Le quota ChatGPT est désactivé. Activez-le avec l'option du plugin codexQuota : true.",
+    "Les lectures de quota ChatGPT sont désactivées. Supprimez l'option codexQuota des réglages du plugin pour les activer à nouveau.",
   reasonNoCompatibleCredential:
     "Aucune connexion ChatGPT compatible trouvée. Dans /connect, connectez-vous à OpenAI avec une méthode Codex (navigateur ou headless) en utilisant le compte ChatGPT à suivre.",
   reasonAuthFailed:
@@ -280,6 +345,33 @@ const fr: Record<CatalogKey, string> = {
   reasonTimeout: "La requête de quota a dépassé le délai.",
   reasonNetworkError: "Erreur réseau pendant la lecture du quota.",
   reasonInvalidResponse: "Le point d'entrée du quota a renvoyé une réponse non reconnue.",
+  reasonNoOpenaiLogin:
+    "Aucune connexion ChatGPT n'est stockée dans OpenCode. Dans /connect, connectez-vous à OpenAI avec une méthode Codex (navigateur ou code d'appareil) en utilisant le compte ChatGPT à suivre.",
+  reasonApiKeyOnly:
+    "L'identifiant OpenAI stocké est une clé d'API ; le quota ChatGPT nécessite une connexion Codex. Dans /connect, connectez-vous à OpenAI avec une méthode Codex (navigateur ou code d'appareil).",
+  reasonIncompatibleOauth:
+    "La connexion ChatGPT stockée ne peut pas être utilisée pour le quota. Dans /connect, connectez-vous à nouveau à OpenAI avec une méthode Codex (navigateur ou code d'appareil) pour le compte ChatGPT à suivre.",
+  reasonCredentialLookupFailed:
+    "Impossible de lire la connexion ChatGPT stockée depuis OpenCode. Réessayez, ou reconnectez-vous dans /connect → OpenAI.",
+  reasonServerError: "Le point d'entrée du quota a signalé une erreur serveur (HTTP 5xx).",
+  reasonMalformedPayload:
+    "Le point d'entrée du quota a renvoyé un contenu que le plugin ne reconnaît pas.",
+  stateLoading: "Lecture du quota ChatGPT…",
+  stateDisabledShort: "Quota ChatGPT désactivé",
+  reasonNoOpenaiLoginShort: "Aucune connexion ChatGPT : /connect → OpenAI → Codex",
+  reasonApiKeyOnlyShort: "Clé d'API uniquement : /connect → OpenAI → Codex",
+  reasonIncompatibleOauthShort: "Connexion ChatGPT inutilisable : /connect → OpenAI → Codex",
+  reasonSignInShort: "Connectez-vous avec ChatGPT : /connect → OpenAI → Codex",
+  reasonAuthFailedShort: "Connexion ChatGPT rejetée ou expirée",
+  reasonAccessDeniedShort: "Accès au quota refusé",
+  reasonRateLimitedShort: "Requêtes de quota limitées",
+  reasonServerErrorShort: "Erreur serveur du quota",
+  reasonHttpErrorShort: "Erreur HTTP inattendue du quota",
+  reasonTimeoutShort: "Délai de lecture du quota dépassé",
+  reasonNetworkErrorShort: "Erreur réseau pendant la lecture du quota",
+  reasonCredentialLookupFailedShort: "Connexion ChatGPT stockée illisible",
+  reasonInvalidResponseShort: "Réponse de quota non reconnue",
+  reasonNoQuotaDataShort: "Aucune donnée de quota exploitable",
   quotaUnavailable: "Quota indisponible",
   errorStats: "Impossible de lire l'utilisation locale depuis OpenCode.",
   dashboardsHeading: "Tableaux de bord officiels",

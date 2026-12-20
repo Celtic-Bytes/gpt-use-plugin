@@ -1,7 +1,7 @@
 # OpenAI Use for OpenCode
 
 This is an OpenCode plugin that shows ChatGPT subscription usage and reset times in the session sidebar or above the composer.
-Quota requires a compatible ChatGPT login and is [opt-in](#enable-chatgpt-quota).
+Quota requires a compatible ChatGPT login and is read automatically once installed — see [ChatGPT quota](#chatgpt-quota) and [Privacy](#privacy) below.
 This is a totally free, open source and privacy first plugin.
 
 That's how the plugin looks in the sidepanel:
@@ -52,13 +52,24 @@ To work in this project as a developer:
 
 ## Install
 
+> **Before you install — what the plugin does with your login:** quota reads
+> run automatically (see [Configure](#configure)): the plugin uses the
+> ChatGPT login OpenCode already stores for you — it lists the stored
+> credentials through the official SDK client and makes one GET request to the
+> ChatGPT usage endpoint with the stored access token. The token is held in
+> memory for that request only — it is never written to disk, never logged,
+> never returned in results, and never sent anywhere else. The plugin never
+> refreshes tokens itself, reads no credential or database files, sends no
+> prompts or model calls, and has no telemetry. Full details:
+> [Privacy](#privacy).
+
 The plugin is **not published to npm** and has no build step: OpenCode loads
 the TypeScript source directly. Pick one of the options below; each ends with
 a single `plugins` entry in your CLI settings, so keep one entry per install
 (remove the previous entry before switching options). After installing, start
 OpenCode — or run `/reload` if the TUI is already running — and verify with
-`/openai-use`. To show ChatGPT quota or choose a language, see
-[Configure](#configure).
+`/openai-use`. To choose a display language or learn how the quota reads
+work, see [Configure](#configure).
 
 ### Step 1. Select install method
 
@@ -116,17 +127,17 @@ The git package option writes its own entry, so skip this step when using it.
 
 ## Configure
 
-Both plugin options are optional. To set them, replace the existing string
-entry in `cli.json` with an object containing the same package path or
-specifier and an `options` object. Keep the rest of the file as is.
+The plugin has one optional setting: `locale`. ChatGPT quota reads happen
+automatically once installed — there is no quota option to configure (see
+[Privacy](#privacy) for what the plugin reads). To set `locale`, replace the
+existing string entry in `cli.json` with an object containing the same package
+path or specifier and an `options` object. Keep the rest of the file as is.
 
 | Plugin option | Values                                                                 | Default  | Effect                              |
 | ------------- | ---------------------------------------------------------------------- | -------- | ----------------------------------- |
 | `locale`      | `"auto"`, `"en"`, `"es"`, `"fr"` (or a regional tag such as `"es-MX"`) | `"auto"` | Sets the plugin's display language. |
-| `codexQuota`  | `true` or `false` (booleans)                                           | `false`  | Enables live ChatGPT quota reads.   |
 
-This example sets the plugin to Spanish, enables quota reads, and configures
-the OpenCode sidebar:
+This example sets the plugin to Spanish and configures the OpenCode sidebar:
 
 ```json
 {
@@ -135,8 +146,7 @@ the OpenCode sidebar:
     {
       "package": "/absolute/path/to/opencode-openai-use",
       "options": {
-        "locale": "es",
-        "codexQuota": true
+        "locale": "es"
       }
     }
   ],
@@ -152,19 +162,25 @@ unsupported values use the first applicable environment variable in this order:
 the plugin uses the runtime locale. An unsupported detected language falls
 back to English.
 
-### Enable ChatGPT quota
+### ChatGPT quota
 
-Set `codexQuota` to `true` in the plugin options. If OpenCode already has a
-Codex login for the ChatGPT account, no further sign-in is needed. Otherwise,
-run:
+Quota reads are automatic: once installed, the plugin reads the ChatGPT
+quota without any option. The read needs a compatible ChatGPT login — if
+OpenCode already has one, no further sign-in is needed. Otherwise, run:
 
 ```sh
 opencode auth login openai --method chatgpt-browser
 ```
 
 Use `--method chatgpt-headless` for the copy-a-code flow. Without a compatible
-login, `/openai-use` still shows the recorded usage summary and explains why
-quota is unavailable.
+login, `/openai-use` still shows the recorded usage summary and explains the
+missing login with the sign-in steps; the sidebar shows the same guidance in
+place of a quota figure.
+
+During the transition the former `codexQuota` option is no longer part of the
+normal setup but is still honored when present: an explicit `codexQuota: false`
+keeps the reads off, and `codexQuota: true` enables them. See the upgrade note
+in [Support and limitations](#support-and-limitations).
 
 ### Sidebar (OpenCode setting)
 
@@ -220,7 +236,8 @@ GitHub release. The maintainer steps are documented in
 `--experimental-ffi` flag themselves, so no shell setup is needed.
 
 Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
-(pure presentation model), `src/usage.ts` (session-stats adapter),
+(pure presentation model), `src/quota-state.ts` (pure quota-state transitions:
+fresh/stale/failure display policy), `src/usage.ts` (session-stats adapter),
 `src/codex.ts` (ChatGPT quota adapter: reads the stored login and calls the
 usage endpoint), `src/i18n.ts` (catalogs and localizer), `src/ids.ts`
 (stable identifiers). Tests live in `tests/`.
@@ -267,13 +284,14 @@ The plugin only:
   opened. That server may be **remote**: the stats travel over your existing
   OpenCode connection, so a remote server means a remote read of that
   server's recorded usage.
-- when enabled, reads the OpenCode-stored ChatGPT login through the official
-  SDK client (`client.credential.list()`) and makes a single GET to the
-  ChatGPT usage endpoint with the stored access token. The token is held in
-  memory for that one request only: it is never written back, never returned
-  in results, and never logged. The plugin **never refreshes tokens itself**
-  — OpenAI rotates refresh tokens and OpenCode persists the rotated pair on
-  its own refreshes, so a second refresher would invalidate the stored login.
+- when quota reads are active (automatic by default), reads the OpenCode-
+  stored ChatGPT login through the official SDK client
+  (`client.credential.list()`) and makes a single GET to the ChatGPT usage
+  endpoint with the stored access token. The token is held in memory for that
+  one request only: it is never written back, never returned in results, and
+  never logged. The plugin **never refreshes tokens itself** — OpenAI rotates
+  refresh tokens and OpenCode persists the rotated pair on its own refreshes,
+  so a second refresher would invalidate the stored login.
 
 It sends **no prompts and no requests to any model** of its own, does not
 read databases or files, does not store or display secrets, and has no
@@ -299,26 +317,39 @@ under those terms.
   [ChatGPT usage](https://chatgpt.com/settings/usage),
   [Codex usage](https://chatgpt.com/codex/settings/usage),
   [API usage and billing](https://platform.openai.com/usage).
+- **Quota option change (upgrade)**: quota reads used to be strictly opt-in
+  (`codexQuota: true`); they now run automatically. Upgrading therefore
+  switches quota on for configurations that omit the option: if a compatible
+  ChatGPT login exists, the plugin starts reading its quota without any
+  settings change. During the transition an explicit `codexQuota: false` is
+  still respected (the reads stay off) and `codexQuota: true` remains
+  accepted; the option is no longer documented for normal setup.
 - **Login coverage**: the quota read works with the "Codex" sign-in methods
   (`chatgpt-browser` / `chatgpt-headless`), whose stored credential carries
   the ChatGPT account id. The modern "Sign in with ChatGPT" method stores no
   account id and its token is rejected by the usage endpoint, so on its own
-  it cannot power the quota panel. The adapter is opt-in (`codexQuota: true`)
-  and the panel is clearly tagged "ChatGPT account". When the quota is
-  unavailable the plugin says so explicitly; it never logs in, never installs
-  anything, and never presents OpenCode-recorded local usage as a remaining
-  quota.
+  it cannot power the quota panel. Quota reads are automatic (a legacy
+  explicit `codexQuota: false` is still respected) and the panel is clearly
+  tagged "ChatGPT account". When the quota is unavailable the plugin shows a
+  specific localized diagnosis — sign-in guidance for the login-related
+  states, the failure reason, or a visibly stale retained reading — instead
+  of guessing; it never logs in, never installs anything, and never presents
+  OpenCode-recorded local usage as a remaining quota.
 - **Undocumented endpoint**: `chatgpt.com/backend-api/wham/usage` is not a
   public API; OpenAI may change or close it without notice. The adapter is
   defensive (redirects refused, JSON content type required, 256 KB cap,
   duration-based window classification, percentages clamped) and degrades to
-  a localized "quota unavailable" state instead of inventing data. Unit
+  a specific localized diagnosis instead of inventing data: each failure maps
+  to its own factual reason (never a raw error), the first two consecutive
+  transient failures keep the last successful reading visible as a marked
+  stale reading, and the third shows the reason immediately. Retries after
+  repeated transient failures are spaced out with a bounded backoff. Unit
   tests cover the payload shapes and every failure path with a fake fetch.
 - **Token lifetime**: the stored access token expires (roughly an hour).
   OpenCode renews it on the next OpenAI model call; until then the panel may
-  briefly show "quota unavailable", and the `/openai-use` details dialog
-  carries the auth-failed reason, which explains how it recovers. The plugin
-  never refreshes the token itself (see Privacy) so it can never invalidate
-  the stored login.
+  show the expired-login diagnosis ("ChatGPT login rejected or expired"), and
+  the `/openai-use` details dialog carries the full auth-failed reason, which
+  explains how it recovers. The plugin never refreshes the token itself (see
+  Privacy) so it can never invalidate the stored login.
 - Other OpenCode clients (web, desktop) and other auth flows are not covered;
   this is a TUI plugin.

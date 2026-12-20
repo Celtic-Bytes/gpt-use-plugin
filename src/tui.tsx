@@ -7,12 +7,17 @@
  *   metadata line (used percentage and reset countdown) above the fixed
  *   segmented bar and its right-aligned remaining percentage — and the
  *   heading carries the command hint as a faint inline span after the
- *   bold title. Quota only: when no usable quota window exists (disabled,
- *   not read yet, failure, no data, all unknown) a clear localized "quota
- *   unavailable" state is shown; the failure reason lives in the details
- *   dialog. Local OpenCode-recorded stats are never substituted for the
- *   remaining quota. The block starts expanded behind a "▼" heading row;
- *   clicking the triangle or the title collapses it to the heading only
+ *   bold title. Quota only: when no usable quota window exists, a
+ *   specific localized state is shown — initial loading, disabled, a
+ *   short failure reason (with the /connect → OpenAI → Codex guidance for
+ *   the login-related states), or "no usable data" — instead of one
+ *   generic "quota unavailable"; the full failure reason lives in the
+ *   details dialog. Retained stale data (bounded: the first two
+ *   consecutive transient failures of the same account) keeps its rows
+ *   and is marked with its age, never presented as fresh. Local
+ *   OpenCode-recorded stats are never substituted for the remaining
+ *   quota. The block starts expanded behind a "▼" heading row; clicking
+ *   the triangle or the title collapses it to the heading only
  *   (component-local state — distinct from the host's own sidebar toggle,
  *   which hides the whole sidebar and swaps this panel for the compact
  *   line).
@@ -24,16 +29,22 @@
  *   the quota, then the official dashboard links).
  *
  * Data: one shared reactive state per plugin setup. The quota read runs
- * only when the caller opted in (codexQuota: true), with an initial load
- * plus a ~90s periodic refresh; local stats are fetched only when the
- * details dialog opens. Both reads are deduplicated, isolated, and
+ * automatically (the legacy `codexQuota` option is still honored: omitted
+ * or `true` enables the reads, an explicit `false` — or an invalid value —
+ * disables them), with an initial load plus a ~90s periodic refresh; local
+ * stats are fetched only when the details dialog opens. Both reads are
+ * deduplicated, isolated, and
  * AbortController-bounded (the stats call also gets its own timeout
- * bound); the quota's freshness timestamp is the successful snapshot's own
- * timestamp (a failed or not-yet-read state carries none) — the stats read
- * never touches it and never delays quota visibility. No prompts or model
- * calls are ever sent. All
- * displayed text comes from catalogs; no raw ANSI and no raw error text in
- * the view state.
+ * bound); repeated transient failures space the retries out with a
+ * bounded backoff (after the third consecutive one, capped) that neither
+ * the periodic refresh nor the dialog's forced one bypasses, while the
+ * failure itself is always shown immediately. The quota's freshness
+ * timestamp is the last successful snapshot's own timestamp (retained only
+ * while the bounded stale policy keeps its data; a fully failed or
+ * not-yet-read state carries none) — the stats read never touches it and
+ * never delays quota visibility. No prompts or model calls are ever sent.
+ * All displayed text comes from catalogs; no raw ANSI and no raw error
+ * text in the view state.
  *
  * Scope note: both reads are served by the connected OpenCode server (which
  * may be remote) — the stats call directly, the quota read through the
@@ -49,7 +60,15 @@ import { Plugin } from "@opencode/plugin/tui";
 import type { RGBA } from "@opentui/core";
 import { createMemo, createSignal, For, Show, onCleanup, onMount, type JSX } from "solid-js";
 import { fetchLocalOpenAIUsage, type LocalUsageResult } from "./usage.ts";
-import { readCodexQuota, type CodexQuotaResult } from "./codex.ts";
+import { readCodexQuota } from "./codex.ts";
+import {
+  advanceQuotaState,
+  initialQuotaTrackerState,
+  isTransientQuotaFailure,
+  quotaEventFromResult,
+  renderQuotaDisplay,
+  type QuotaTrackerState,
+} from "./quota-state.ts";
 import { createLocalizer, resolveLocale, type Localizer } from "./i18n.ts";
 import {
   buildCompactView,
@@ -69,26 +88,55 @@ const STALE_MS = 15_000;
  * AbortController so a hung server cannot hold a refresh open). The quota
  * read uses the adapter's own DEFAULT_DEADLINE_MS (the same 6000 ms). */
 const STATS_DEADLINE_MS = 10_000;
+/** Upper bound of the retry backoff (10 min): repeated transient failures
+ * space the retries out, but never beyond this. */
+const MAX_BACKOFF_MS = 600_000;
+
+/**
+ * Bounded retry spacing after the THIRD consecutive transient failure
+ * (network, timeout, 429, 5xx): 180s → 360s → 600s (capped at
+ * {@link MAX_BACKOFF_MS}); any other outcome (including a success) resumes
+ * the normal cadence (0). The spacing gates EVERY attempt — the periodic
+ * refresh and the dialog's forced one alike — so neither bypasses it; the
+ * failure itself is always displayed immediately when it settles, never
+ * deferred by the spacing.
+ */
+function backoffDelayMs(transientFailures: number): number {
+  if (transientFailures < 3) return 0;
+  return Math.min(REFRESH_INTERVAL_MS * 2 ** (transientFailures - 2), MAX_BACKOFF_MS);
+}
 
 export default Plugin.define({
   id: PLUGIN_ID,
   setup(context) {
     // ---- locale + localizer (options.locale; auto-detect; English fallback)
     const localizer: Localizer = createLocalizer(resolveLocale(context.options?.locale));
-    const codexEnabled = context.options?.codexQuota === true;
+    // Legacy option, still honored: the reads run automatically unless
+    // codexQuota is explicitly false (or an invalid value) — then no
+    // credential lookup, no timer, no quota request.
+    const codexOpt = context.options?.codexQuota;
+    const codexEnabled = codexOpt === undefined || codexOpt === true;
     const theme = context.theme;
 
     // ---- shared reactive view state (one per setup; widgets never fetch)
     const [local, setLocal] = createSignal<LocalUsageResult | undefined>(undefined);
-    const [codex, setCodex] = createSignal<CodexQuotaResult | undefined>(undefined);
-    // Freshness of the QUOTA read is the successful snapshot's own
-    // timestamp: an initial or failed read carries none, so a stale
-    // "Updated …" line can never survive a failure. The local stats read
-    // never touches it.
-    const quotaRetrievedAt = (): number | undefined => {
-      const c = codex();
-      return c !== undefined && c.ok ? c.data.retrievedAt : undefined;
-    };
+    // The quota tracker (phase-1 policy): folded on every settled read.
+    // The display projected from it — fresh data, stale retained data with
+    // its age, or the failure reason alone — is the single diagnosis
+    // shared by the sidebar, the compact line, and the dialog. The account
+    // identity stays inside the tracker for private same-account
+    // comparison: it never reaches these signals' rendered output.
+    const [quotaTracker, setQuotaTracker] =
+      createSignal<QuotaTrackerState>(initialQuotaTrackerState);
+    // Bumped at stale reset boundaries so the reactive re-render drops the
+    // expired windows exactly when they expire (see scheduleStaleExpiry).
+    const [renderTick, setRenderTick] = createSignal(0);
+    // Freshness of the QUOTA read is the last SUCCESSFUL snapshot's own
+    // timestamp (retained while the bounded stale policy keeps its data):
+    // an initial or fully failed state carries none, so a stale "Updated
+    // …" line can never survive beyond the retention policy. The local
+    // stats read never touches it.
+    const quotaRetrievedAt = (): number | undefined => quotaTracker().snapshot?.retrievedAt;
 
     // ---- sidebar-mount sentinels (scoped by sessionID from official slots)
     const [sidebarSessions, setSidebarSessions] = createSignal<Set<string>>(new Set());
@@ -103,13 +151,19 @@ export default Plugin.define({
       setSidebarSessions(next);
     };
 
-    const currentInput = () => ({
-      local: local(),
-      codex: codex(),
-      codexEnabled,
-      now: Date.now(),
-      localizer,
-    });
+    const currentInput = () => {
+      // Re-evaluate the display at stale reset boundaries (the tracker and
+      // local signals drive every other update).
+      renderTick();
+      const now = Date.now();
+      return {
+        local: local(),
+        quota: renderQuotaDisplay(quotaTracker(), now),
+        codexEnabled,
+        now,
+        localizer,
+      };
+    };
 
     // ---- quota data loading (opted-in only): deduplicated, bounded,
     // isolated. Never reads local stats and never delays on them. The
@@ -117,10 +171,24 @@ export default Plugin.define({
     // connection, never a file or an environment variable.
     let quotaInFlight = false;
     let quotaActive: AbortController | null = null;
+    // Epoch ms until which attempts are spaced out by the retry backoff
+    // (0 = no backoff). Set only after a settled failure with three or
+    // more consecutive transient failures; every other outcome resets it.
+    let quotaBackoffUntil = 0;
+    // Consecutive transient failures for the BACKOFF spacing — separate
+    // from the tracker's retention count, which deliberately clears on the
+    // third transient failure (the retention chain restarts) while the
+    // spacing must keep counting it.
+    let quotaTransientFailures = 0;
 
     async function refreshQuota(force: boolean): Promise<void> {
-      if (!codexEnabled) return; // quota reads happen only for opt-in
+      if (!codexEnabled) return; // quota reads run only while active (legacy codexQuota: false disables them)
       if (quotaInFlight) return; // no overlapping calls
+      // The bounded retry spacing gates EVERY attempt — the periodic
+      // refresh and the dialog's forced one alike (no bypass). A blocked
+      // attempt simply waits for the next periodic tick past the spacing;
+      // the failure was already displayed immediately when it settled.
+      if (Date.now() < quotaBackoffUntil) return;
       const fresh = quotaRetrievedAt();
       if (!force && fresh !== undefined && Date.now() - fresh < REFRESH_INTERVAL_MS * 0.8) return; // dedupe
       quotaInFlight = true;
@@ -129,22 +197,79 @@ export default Plugin.define({
       try {
         // The adapter applies its own whole-read deadline
         // (DEFAULT_DEADLINE_MS); the controller's signal cancels the
-        // credential lookup and the request together.
+        // credential lookup and the request together. The account seam
+        // captures THIS read's account (id only, never the token) for the
+        // tracker's private same-account comparison.
+        let readAccount: string | undefined;
         const result = await readCodexQuota({
           enabled: true,
           signal: controller.signal,
           listCredentials: (signal) => context.client.credential.list({ signal }),
+          onAccountSelected: (accountID) => {
+            readAccount = accountID;
+          },
         });
         if (quotaActive !== controller) return; // superseded by disposal
         // Raw errors never enter the view state: the view layer derives
         // localized text from the failure reason alone. The freshness
         // timestamp travels inside the successful snapshot; a failure
         // result simply carries none.
-        setCodex(result);
+        setQuotaTracker((prev) =>
+          advanceQuotaState(prev, quotaEventFromResult(result, readAccount)),
+        );
+        // Backoff counting continues past the retention chain's own reset:
+        // a transient failure extends it, any other outcome (including a
+        // success) resumes the normal cadence.
+        quotaTransientFailures =
+          result.ok || !isTransientQuotaFailure(result.reason) ? 0 : quotaTransientFailures + 1;
+        // Retained stale data must vanish reactively at its reset boundary.
+        scheduleStaleExpiry();
       } finally {
-        if (quotaActive === controller) quotaActive = null;
+        if (quotaActive === controller) {
+          quotaActive = null;
+          // The retry spacing follows the settled read: three or more
+          // consecutive transient failures space out the next attempts
+          // (bounded); any other outcome resumes the normal cadence.
+          quotaBackoffUntil =
+            quotaTransientFailures >= 3 ? Date.now() + backoffDelayMs(quotaTransientFailures) : 0;
+        }
         quotaInFlight = false;
       }
+    }
+
+    // ---- reactive stale expiry: while retained (stale) data is showing,
+    // the display drops a window at its reset boundary; schedule the
+    // reactive re-render at the earliest remaining boundary so expired
+    // windows never linger until the next read. The wait is CAPPED at the
+    // refresh cadence and re-checked from there: a setTimeout delay above
+    // 2^31-1 ms (a far-future API reset is possible) overflows to ~1ms and
+    // would reschedule immediately in a spin. Rescheduled on every state
+    // change; cleared on disposal.
+    let staleExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+    function scheduleStaleExpiry(): void {
+      if (staleExpiryTimer !== undefined) {
+        clearTimeout(staleExpiryTimer);
+        staleExpiryTimer = undefined;
+      }
+      // One `now` for the whole calculation: the projection, the expiry
+      // filter, and the delay must agree on the same instant.
+      const now = Date.now();
+      const display = renderQuotaDisplay(quotaTracker(), now);
+      if (display === undefined || display.kind !== "stale") return;
+      const boundaries = display.snapshot.windows
+        .map((w) => w.resetsAt)
+        .filter((sec): sec is number => sec !== undefined)
+        .map((sec) => sec * 1000)
+        .filter((ms) => Number.isFinite(ms) && ms > now);
+      if (boundaries.length === 0) return; // nothing left to expire
+      const delay = Math.min(REFRESH_INTERVAL_MS, Math.min(...boundaries) - now);
+      if (!Number.isFinite(delay) || delay <= 0) return;
+      staleExpiryTimer = setTimeout(() => {
+        staleExpiryTimer = undefined;
+        setRenderTick((tick) => tick + 1);
+        // Chain to the next remaining boundary (if any).
+        scheduleStaleExpiry();
+      }, delay);
     }
 
     // ---- local stats: fetched only when the details dialog opens (the
@@ -337,11 +462,17 @@ export default Plugin.define({
                   )
                 }
               </For>
-              {/* The unavailable state is rendered whenever no usable quota
-                  window exists (disabled, not read yet, failure, no data, or
-                  all unknown); the reason stays in the details dialog. */}
+              {/* The state line is rendered whenever no usable quota window
+                  exists: disabled, initial loading, a failed read with its
+                  specific short diagnosis, or "no usable data". Retained
+                  stale data keeps its rows above and carries the localized
+                  age marking below — never presented as fresh. The full
+                  failure reason stays in the details dialog. */}
               <Show when={view().unavailable !== undefined}>
                 <text fg={theme.text.faint}>{view().unavailable as string}</text>
+              </Show>
+              <Show when={view().staleNote !== undefined}>
+                <text fg={theme.text.muted}>{view().staleNote as string}</text>
               </Show>
             </box>
           </Show>
@@ -397,6 +528,7 @@ export default Plugin.define({
 
     return () => {
       if (timer !== undefined) clearInterval(timer);
+      if (staleExpiryTimer !== undefined) clearTimeout(staleExpiryTimer);
       // Invalidate before aborting so the in-flight reads (which check
       // their controller after settling) cannot write state into a
       // disposed plugin.

@@ -208,6 +208,47 @@ function countOf(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
+/**
+ * Controllable clock: offsets Date.now (the only time source the plugin's
+ * staleness gates, ages, and snapshots read) while every real timer stays
+ * real — the renderer keeps working, unlike under fake timers where the
+ * render loop never turns. `advance` moves the clock; `restore` undoes it.
+ */
+function shiftClock(): { advance: (ms: number) => void; restore: () => void } {
+  const base = Date.now();
+  let offset = 0;
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => base + offset);
+  return {
+    advance: (ms: number) => {
+      offset += ms;
+    },
+    restore: () => spy.mockRestore(),
+  };
+}
+
+/**
+ * Poll the rendered frame until the predicate matches, bounded in REAL time.
+ * Frame-waiting gives up when the renderer goes idle between passes, which
+ * an async settle (a deferred read landing after the clock was shifted) can
+ * outlive; this keeps sampling until it lands.
+ */
+async function pollFrame(
+  renderer: { captureCharFrame: () => string },
+  predicate: (frame: string) => boolean,
+  description: string,
+  timeoutMs: number = 3_000,
+): Promise<string> {
+  const start = performance.now();
+  for (;;) {
+    const frame = renderer.captureCharFrame();
+    if (predicate(frame)) return frame;
+    if (performance.now() - start > timeoutMs) {
+      throw new Error(`frame never matched ${description}:\n${frame}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 interface FakeClientOptions {
   /** Credential entries to resolve with; "manual" defers each call. */
   credentials: readonly CredentialEntry[] | "manual";
@@ -466,7 +507,7 @@ it("hides only the mounted session's composer when the sidebar mounts, and resto
   const fake = makeFakeClient({ credentials: [] });
   const harness = await makeHarness({ locale: "en", codexQuota: false }, fake);
 
-  const LINE = "Quota unavailable · /openai-use";
+  const LINE = "ChatGPT quota disabled · /openai-use";
   // The frame row carrying a label ("" when no row has it): labeling each
   // row makes the assertions discriminate WHICH session is visible, not just
   // how many composer lines exist.
@@ -666,8 +707,9 @@ it("collapses the populated quota block on triangle or title click and restores 
     );
     await composers.renderOnce();
     // Before the sidebar mounts (and before the read lands), A's compact
-    // summary is visible.
-    expect(rowA(composers.captureCharFrame())).toContain("Quota unavailable");
+    // summary shows the localized initial loading state (the first read is
+    // still in flight — distinct from a failure).
+    expect(rowA(composers.captureCharFrame())).toContain("Reading ChatGPT quota…");
 
     // The real sidebar slot for session A (MountSentinel fires on mount).
     const sidebar = track(
@@ -680,9 +722,9 @@ it("collapses the populated quota block on triangle or title click and restores 
 
     // Mounting the sidebar hides A's compact summary.
     await composers.waitFor(
-      () => !rowA(composers.captureCharFrame()).includes("Quota unavailable"),
+      () => !rowA(composers.captureCharFrame()).includes("Reading ChatGPT quota…"),
     );
-    expect(rowA(composers.captureCharFrame())).not.toContain("Quota unavailable");
+    expect(rowA(composers.captureCharFrame())).not.toContain("Reading ChatGPT quota…");
 
     // The quota read lands: the block renders expanded with its full body.
     // The margin keeps the reset countdown stable ("2h") for the compact
@@ -749,8 +791,8 @@ it("collapses the populated quota block on triangle or title click and restores 
 
 it("collapses the unavailable quota block to its heading and restores it", async () => {
   // Quota disabled: no reads, no fetch — the block shows the localized
-  // unavailable state below the heading (the command hint sits in the
-  // heading itself).
+  // disabled state below the heading (the command hint sits in the heading
+  // itself).
   const fake = makeFakeClient({ credentials: [] });
   let teardownOnce: (() => void) | undefined;
   try {
@@ -772,9 +814,9 @@ it("collapses the unavailable quota block to its heading and restores it", async
     let frame = await sidebar.waitForFrame((f) => f.includes("ChatGPT quota"));
     const headerRow = frame.split("\n").find((row) => row.includes("ChatGPT quota")) ?? "";
     expect(headerRow).toContain("▼");
-    // Unavailable state renders below the heading; the command hint sits in
-    // the heading itself, exactly once.
-    expect(frame).toContain("Quota unavailable");
+    // The disabled state renders below the heading; the command hint sits
+    // in the heading itself, exactly once.
+    expect(frame).toContain("ChatGPT quota disabled");
     expect(headerRow).toContain("(/openai-use)");
     expect(countOf(frame, "/openai-use")).toBe(1);
 
@@ -784,19 +826,19 @@ it("collapses the unavailable quota block to its heading and restores it", async
     expect(triX).toBeGreaterThanOrEqual(0);
     expect(titleX).toBeGreaterThan(triX);
 
-    // Triangle click: the unavailable line vanishes with the body; the
-    // heading — with its command hint — remains.
+    // Triangle click: the state line vanishes with the body; the heading —
+    // with its command hint — remains.
     await sidebar.mockMouse.click(triX, headerY);
     frame = await sidebar.waitForFrame((f) => f.includes("▶ ChatGPT quota"));
     const collapsedHeader = frame.split("\n").find((row) => row.includes("ChatGPT quota")) ?? "";
-    expect(frame).not.toContain("Quota unavailable");
+    expect(frame).not.toContain("ChatGPT quota disabled");
     expect(collapsedHeader).toContain("(/openai-use)");
     expect(countOf(frame, "/openai-use")).toBe(1);
 
-    // Title click (the same hit target): the unavailable line reappears.
+    // Title click (the same hit target): the state line reappears.
     await sidebar.mockMouse.click(titleX, frame.split("\n").indexOf(collapsedHeader));
     frame = await sidebar.waitForFrame(
-      (f) => f.includes("▼ ChatGPT quota") && f.includes("Quota unavailable"),
+      (f) => f.includes("▼ ChatGPT quota") && f.includes("ChatGPT quota disabled"),
     );
     expect(countOf(frame, "/openai-use")).toBe(1);
   } finally {
@@ -941,6 +983,9 @@ it("compact: label base, each percentage by its severity, reset muted, no hint",
     { used: 95, pct: "5%", color: "error" },
     { used: 72, pct: "28%", color: "warning" },
     { used: 10, pct: "90%", color: "success" },
+    // A real 0% remaining (100% used) renders distinctly — never omitted,
+    // never a placeholder.
+    { used: 100, pct: "0%", color: "error" },
   ] as const;
 
   for (const testCase of cases) {
@@ -982,8 +1027,10 @@ it("compact: label base, each percentage by its severity, reset muted, no hint",
     }
   }
 
-  // The unavailable line (failed read here; the all-unknown mapping is
-  // covered at the view level) is a single muted part: no severity color.
+  // The failed-read line (no ChatGPT login stored here; the all-unknown
+  // mapping is covered at the view level) carries the specific localized
+  // diagnosis — the short /connect guidance for login-related states — as
+  // a single muted part: no severity color.
   const fake = makeFakeClient({ credentials: [] });
   let teardownOnce: (() => void) | undefined;
   try {
@@ -997,14 +1044,16 @@ it("compact: label base, each percentage by its severity, reset muted, no hint",
     const composer = track(
       await testRender(
         () => <box flexDirection="column">{harness.composer.render({ sessionID: "A" })}</box>,
-        { width: 60, height: 4 },
+        // Wide enough for the full guidance line (44 chars) plus its
+        // command hint (58 total) on a single row.
+        { width: 80, height: 4 },
       ),
     );
     await composer.renderOnce();
-    const frame = await composer.waitForFrame((f) => f.includes("Quota unavailable"));
+    const frame = await composer.waitForFrame((f) => f.includes("No ChatGPT login"));
     const captured = composer.captureSpans();
-    expect(frame).toContain("Quota unavailable · /openai-use");
-    expect(fgIs(spanContaining(captured, "Quota unavailable"), theme.text.muted)).toBe(true);
+    expect(frame).toContain("No ChatGPT login: /connect → OpenAI → Codex · /openai-use");
+    expect(fgIs(spanContaining(captured, "No ChatGPT login"), theme.text.muted)).toBe(true);
     expect(fgIs(spanContaining(captured, "/openai-use"), theme.text.muted)).toBe(true);
   } finally {
     teardownOnce?.();
@@ -1187,5 +1236,552 @@ it("dialog: headings and names base, quota values by severity, notes and URLs mu
     expect(fgIs(spanExact(captured, "/openai-use"), theme.text.faint)).toBe(true);
   } finally {
     teardownOnce?.();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 9) Quota state diagnosis: the localized initial loading state, the
+//    specific sign-in diagnostic (sidebar + dialog), the retained stale
+//    data with its age marking (and the failure in the details), the
+//    reactive reset-boundary expiry of stale data, and the real 0%
+//    remaining at the rendered level.
+// ---------------------------------------------------------------------------
+
+it("shows the localized initial loading state until the first read settles", async () => {
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // The fetch is deferred: the first frames are the loading state.
+  const fetchDeferred = deferred<Response>();
+  vi.stubGlobal("fetch", (() => fetchDeferred.promise) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await sidebar.renderOnce();
+    // Loading is specific and distinct from a failure or "no data".
+    let frame = sidebar.captureCharFrame();
+    expect(frame).toContain("Reading ChatGPT quota…");
+    expect(frame).not.toContain("Quota unavailable");
+    expect(frame).not.toContain("No ChatGPT login");
+
+    // The read lands: the loading state is replaced by the data.
+    fetchDeferred.resolve(
+      jsonResponse(singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600)),
+    );
+    frame = await sidebar.waitForFrame((f) => f.includes("57.5% remaining"));
+    expect(frame).not.toContain("Reading ChatGPT quota…");
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("guides to sign in when no ChatGPT login is stored, makes no request, and recovers once one appears", async () => {
+  const fake = makeFakeClient({ credentials: [] });
+  let fetchCalls = 0;
+  // A valid payload: no request is ever made while no compatible login
+  // exists (the credential scan fails closed first).
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    return jsonResponse(
+      singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600 + RESET_MARGIN_SEC),
+    );
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Sidebar: the specific sign-in guidance replaces the generic line,
+    // and the failed credential scan never reaches the endpoint.
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        // Wide enough for the full guidance line (44 chars) on one row.
+        width: 64,
+        height: 16,
+      }),
+    );
+    const frame = await sidebar.waitForFrame((f) => f.includes("No ChatGPT login"));
+    expect(frame).toContain("/connect → OpenAI → Codex");
+    expect(frame).not.toContain("Quota unavailable");
+    expect(fetchCalls).toBe(0);
+    expect(fake.credentialCalls.current).toBe(1);
+
+    // Dialog: the generic line plus the full, actionable reason (the wider
+    // frame keeps the 168-char reason on a single row for the exact check).
+    harness.command.run();
+    const dialogRender = harness.captured.dialogRender.current;
+    expect(dialogRender).toBeDefined();
+    const dialog = track(
+      await testRender(() => (dialogRender as () => JSX.Element)(), {
+        width: 200,
+        height: 40,
+      }),
+    );
+    const dframe = await dialog.waitForFrame((f) =>
+      f.includes("No ChatGPT login is stored in OpenCode."),
+    );
+    expect(dframe).toContain("Quota unavailable");
+    expect(dframe).toContain(
+      "No ChatGPT login is stored in OpenCode. In /connect, sign in to OpenAI with a Codex method (browser or device code) using the ChatGPT account you want to track.",
+    );
+
+    // Recovery: once a compatible ChatGPT login exists, the next forced
+    // refresh succeeds and replaces the guidance with the actual quota.
+    fake.client.credential = { list: () => Promise.resolve([compatEntry()]) };
+    harness.command.run();
+    const recovered = await pollFrame(
+      sidebar,
+      (f) => f.includes("57.5% remaining"),
+      "recovered quota",
+    );
+    expect(recovered).not.toContain("No ChatGPT login");
+    expect(fetchCalls).toBe(1);
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("retains stale data across a transient failure, marked with its age, with the failure in the details", async () => {
+  // A shifted clock (real timers): the renderer keeps working while the
+  // plugin's staleness gates and ages move deterministically.
+  const clock = shiftClock();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // The first read succeeds; every later read fails transiently.
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return jsonResponse(
+        singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600 + RESET_MARGIN_SEC),
+      );
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // The initial read succeeds: fresh data, no stale marking.
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    let frame = await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "fresh data");
+    expect(frame).not.toContain("Stale");
+
+    // 20s later (clock shifted) the dialog forces a refresh (older than the
+    // 15s stale gate): it fails transiently (same confirmed account) — the
+    // retained data stays visible, marked with its age.
+    clock.advance(20_000);
+    harness.command.run();
+    frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Stale · last read 20s ago"),
+      "stale marking",
+    );
+    expect(frame).toContain("57.5% remaining");
+    expect(frame).not.toContain("Quota unavailable");
+
+    // The details dialog carries the failure alongside the stale data.
+    const dialogRender = harness.captured.dialogRender.current;
+    expect(dialogRender).toBeDefined();
+    const dialog = track(
+      await testRender(() => (dialogRender as () => JSX.Element)(), {
+        width: 140,
+        height: 40,
+      }),
+    );
+    await dialog.renderOnce();
+    const dframe = dialog.captureCharFrame();
+    expect(dframe).toContain("Stale · last read 20s ago");
+    expect(dframe).toContain("57.5% remaining");
+    expect(dframe).toContain("Network error while reading the quota.");
+  } finally {
+    teardownOnce?.();
+    clock.restore();
+  }
+});
+
+it("drops stale windows reactively at their reset boundary and shows the reason", async () => {
+  const clock = shiftClock();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // The first read succeeds with a reset 16s ahead; every later read fails.
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return jsonResponse(singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 16));
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Success at t0: the window resets 16s later.
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "fresh data");
+
+    // t0+15.1s: the dialog forces a refresh (older than the 15s stale
+    // gate): it fails transiently — the retained window is still unexpired
+    // (0.9s left), so it renders stale with the warning. The stale expiry
+    // is scheduled at the reset boundary (real timer, ~0.9s out).
+    clock.advance(15_100);
+    harness.command.run();
+    let frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Stale · last read 15s ago"),
+      "stale marking",
+    );
+    expect(frame).toContain("57.5% remaining");
+
+    // The clock passes the reset boundary: the scheduled reactive update
+    // drops the expired window and the failure reason takes over (no new
+    // read, no lingering stale data). The expiry timer is real-time
+    // (~0.9s out), so the poll gets a generous budget on top of the
+    // test-level timeout slack for loaded machines.
+    clock.advance(1_000);
+    frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Network error reading the quota"),
+      "post-boundary reason",
+      5_000,
+    );
+    expect(frame).not.toContain("57.5% remaining");
+    expect(frame).not.toContain("Stale · last read");
+  } finally {
+    teardownOnce?.();
+    clock.restore();
+  }
+}, 20_000);
+
+it("bounds the stale-expiry timer for far-future resets (no overflow spin)", async () => {
+  // Fake timers: the render loop is not needed here — the observable is the
+  // timer the plugin REGISTERS for the stale reset boundary.
+  vi.useFakeTimers();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // The successful read reports a reset ~40 days ahead: its delta exceeds
+  // the signed 32-bit millisecond range (2^31-1 ms ≈ 24.8 days) that a raw
+  // setTimeout delay must stay within.
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return jsonResponse(singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 40 * 86400));
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch);
+
+  // Record every timer registration (fake timers installed first; the spy
+  // wraps the fake implementation and passes through).
+  const timerSpy = vi.spyOn(globalThis, "setTimeout");
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Initial read succeeds: fresh data, no stale timer yet.
+    await vi.advanceTimersByTimeAsync(0);
+    const registrationsAfterSuccess = timerSpy.mock.calls.length;
+
+    // t0+20s: the forced refresh fails transiently — the stale display's
+    // earliest (only) reset boundary is ~40 days away.
+    await vi.advanceTimersByTimeAsync(20_000);
+    harness.command.run();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The stale-expiry timer exists and EVERY registered timer delay is
+    // bounded by the refresh cadence — a raw reset delta would overflow
+    // (2^31-1 ms) and fire at ~1ms instead.
+    const delays = timerSpy.mock.calls
+      .map((call) => call[1])
+      .filter((delay): delay is number => typeof delay === "number");
+    expect(delays.length).toBeGreaterThan(registrationsAfterSuccess);
+    for (const delay of delays) {
+      expect(delay).toBeLessThanOrEqual(90_000);
+    }
+
+    // No spin: advancing virtual time adds no flood of re-registrations (an
+    // overflowed timer would re-arm thousands of times per virtual second).
+    const before = timerSpy.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(timerSpy.mock.calls.length - before).toBeLessThanOrEqual(2);
+  } finally {
+    teardownOnce?.();
+    timerSpy.mockRestore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 10) Option semantics at the plugin level (omitted enables, explicit false
+//     never reads), the full stale sequence (two visible warnings, then the
+//     error on the third transient failure), the retry spacing gating the
+//     dialog's forced refresh, the success reset, and no leakage of one
+//     account's retained data across an account switch.
+// ---------------------------------------------------------------------------
+
+it("starts quota reads when the codexQuota option is omitted", async () => {
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    return jsonResponse(
+      singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600 + RESET_MARGIN_SEC),
+    );
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    // No codexQuota option at all: the read runs (automatic by default).
+    const harness = await makeHarness({ locale: "en" }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    const frame = await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "quota data");
+    expect(frame).not.toContain("Reading ChatGPT quota…");
+    expect(fetchCalls).toBe(1);
+    expect(fake.credentialCalls.current).toBe(1);
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("never reads when codexQuota is explicitly false", async () => {
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    return jsonResponse({});
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: false }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Give any (erroneous) deferred work a chance to surface.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fake.credentialCalls.current).toBe(0);
+    expect(fetchCalls).toBe(0);
+
+    // The rendered state is the specific disabled line — no loading, no
+    // read, no request of any kind.
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await sidebar.renderOnce();
+    const frame = sidebar.captureCharFrame();
+    expect(frame).toContain("ChatGPT quota disabled");
+    expect(frame).not.toContain("Reading ChatGPT quota…");
+  } finally {
+    teardownOnce?.();
+  }
+});
+
+it("keeps two visible stale warnings across transient failures, shows the error on the third, gates the retry, and resets on success", async () => {
+  const clock = shiftClock();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  // Read 1 and 5 succeed; reads 2-4 fail transiently.
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1 || fetchCalls === 5) {
+      return jsonResponse(
+        singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600 + RESET_MARGIN_SEC),
+      );
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Success at t0: fresh data, no marking.
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    let frame = await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "fresh data");
+    expect(frame).not.toContain("Stale");
+
+    // t0+20s: forced refresh fails (first transient failure of the same
+    // account) — stale warning #1, data retained.
+    clock.advance(20_000);
+    harness.command.run();
+    frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Stale · last read 20s ago"),
+      "stale warning 1",
+    );
+    expect(frame).toContain("57.5% remaining");
+
+    // t0+40s: second transient failure — retention still active, warning #2.
+    clock.advance(20_000);
+    harness.command.run();
+    frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Stale · last read 40s ago"),
+      "stale warning 2",
+    );
+    expect(frame).toContain("57.5% remaining");
+    expect(fetchCalls).toBe(3);
+
+    // t0+60s: third transient failure — the reason renders immediately;
+    // the retention chain is cleared (no stale data, no marking).
+    clock.advance(20_000);
+    harness.command.run();
+    frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Network error reading the quota"),
+      "third-failure reason",
+    );
+    expect(frame).not.toContain("57.5% remaining");
+    expect(frame).not.toContain("Stale");
+
+    // The retry spacing (180s after the third failure) gates EVERY attempt:
+    // the dialog's forced refresh makes no request while it is active (the
+    // count stays at the four reads so far — one success, three failures).
+    harness.command.run();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchCalls).toBe(4);
+
+    // Past the spacing, the forced read succeeds: fresh data renders and
+    // the failure count resets (no marking, no reason).
+    clock.advance(181_000);
+    harness.command.run();
+    frame = await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "success reset");
+    expect(frame).not.toContain("Stale");
+    expect(frame).not.toContain("Network error");
+  } finally {
+    teardownOnce?.();
+    clock.restore();
+  }
+});
+
+it("never shows the previous account's retained data after an account switch", async () => {
+  const clock = shiftClock();
+  const fake = makeFakeClient({ credentials: [compatEntry()] });
+  let fetchCalls = 0;
+  vi.stubGlobal("fetch", (async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return jsonResponse(
+        singleWindowPayload(42.5, Math.floor(Date.now() / 1000) + 3600 + RESET_MARGIN_SEC),
+      );
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch);
+
+  let teardownOnce: (() => void) | undefined;
+  try {
+    const harness = await makeHarness({ locale: "en", codexQuota: true }, fake);
+    let teardownDone = false;
+    teardownOnce = () => {
+      if (teardownDone) return;
+      teardownDone = true;
+      harness.teardown();
+    };
+
+    // Success on the first account (acct_123).
+    const sidebar = track(
+      await testRender(() => harness.sidebar.render({ sessionID: "A" }), {
+        width: 40,
+        height: 16,
+      }),
+    );
+    await pollFrame(sidebar, (f) => f.includes("57.5% remaining"), "first account data");
+
+    // The selected account switches (acct_456) and the next read fails
+    // transiently: the retained snapshot belongs to a DIFFERENT account, so
+    // it must never render — the reason takes over immediately.
+    const otherAccount: CredentialEntry = {
+      ...compatEntry(),
+      value: { ...compatEntry().value, metadata: { accountID: "acct_456" } },
+    };
+    fake.client.credential = { list: () => Promise.resolve([otherAccount]) };
+    clock.advance(20_000);
+    harness.command.run();
+    const frame = await pollFrame(
+      sidebar,
+      (f) => f.includes("Network error reading the quota"),
+      "switched-account reason",
+    );
+    expect(frame).not.toContain("57.5% remaining");
+    expect(frame).not.toContain("Stale");
+  } finally {
+    teardownOnce?.();
+    clock.restore();
   }
 });
