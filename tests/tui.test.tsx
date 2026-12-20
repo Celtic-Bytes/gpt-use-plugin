@@ -213,9 +213,14 @@ function countOf(text: string, needle: string): number {
  * staleness gates, ages, and snapshots read) while every real timer stays
  * real — the renderer keeps working, unlike under fake timers where the
  * render loop never turns. `advance` moves the clock; `restore` undoes it.
+ * The base is injectable (default: the current real time): pass a
+ * whole-second aligned base when a test compares against second-truncated
+ * fixture timestamps, so sub-second remainders are deterministic.
  */
-function shiftClock(): { advance: (ms: number) => void; restore: () => void } {
-  const base = Date.now();
+function shiftClock(base: number = Date.now()): {
+  advance: (ms: number) => void;
+  restore: () => void;
+} {
   let offset = 0;
   const spy = vi.spyOn(Date, "now").mockImplementation(() => base + offset);
   return {
@@ -1430,7 +1435,13 @@ it("retains stale data across a transient failure, marked with its age, with the
 });
 
 it("drops stale windows reactively at their reset boundary and shows the reason", async () => {
-  const clock = shiftClock();
+  // Whole-second aligned base: the fixture's reset is floor-to-seconds
+  // (+16s), so an unaligned base leaves 900 - base%1000 ms until expiry at
+  // the +15.1s failure shift — sometimes zero or negative (the window then
+  // expires before the stale state can render). Aligned, exactly 900ms are
+  // left at the failure and the +1000ms shift crosses the boundary.
+  const alignedBase = Math.floor(Date.now() / 1000) * 1000;
+  const clock = shiftClock(alignedBase);
   const fake = makeFakeClient({ credentials: [compatEntry()] });
   // The first read succeeds with a reset 16s ahead; every later read fails.
   let fetchCalls = 0;

@@ -33,6 +33,12 @@ it("package-lock.json: version stays coherent with package.json", () => {
   expect(lock.packages[""].version).toBe(pkg.version);
 });
 
+it("package-lock.json: the root package license stays coherent with package.json", () => {
+  const pkg = readPackageJson();
+  const lock = readLockfile();
+  expect(lock.packages[""].license).toBe(pkg.license);
+});
+
 it("package.json: only src ships; no prototype or tests in files", () => {
   const pkg = readPackageJson();
   expect(pkg.files).toEqual(["src"]);

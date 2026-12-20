@@ -78,7 +78,7 @@ Select one of the following:
 #### Git package (recommended)
 
 ```sh
-opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.4.0'
+opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.5.0'
 ```
 
 OpenCode fetches the tagged release with its built-in installer (which needs
@@ -202,7 +202,7 @@ sidebar itself (the setting and toggle above control the whole sidebar).
    package, run:
 
    ```sh
-   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.4.0'
+   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.5.0'
    ```
 
    For the GitHub Release or Local option, delete the entry from the
