@@ -1,8 +1,12 @@
 import { it, expect } from "vitest";
 import { createLocalizer, type Localizer } from "../src/i18n.ts";
-import { parseUsagePayload, type CodexQuotaReason, type CodexQuotaWindow } from "../src/codex.ts";
+import {
+  parseUsagePayload,
+  type CodexQuotaReason,
+  type CodexQuotaResult,
+  type CodexQuotaWindow,
+} from "../src/codex.ts";
 import type { LocalUsageResult } from "../src/usage.ts";
-import type { QuotaDisplay } from "../src/quota-state.ts";
 import {
   DEFAULT_BAR_WIDTH,
   LOW_THRESHOLD,
@@ -35,24 +39,13 @@ function window(overrides: Partial<CodexQuotaWindow> = {}): CodexQuotaWindow {
   return { limitId: "primary", role: "primary", usedPercent: 28, ...overrides };
 }
 
-/** A fresh successful quota display (what the plugin's tracker projects). */
-function fresh(windows: CodexQuotaWindow[], retrievedAt: number = NOW): QuotaDisplay {
-  return { kind: "fresh", snapshot: { label: "ChatGPT account", windows, retrievedAt } };
-}
-
-/** A retained (stale) quota display: the last usable snapshot (original
- * retrievedAt) plus the transient failure warning. */
-function stale(
-  windows: CodexQuotaWindow[],
-  reason: CodexQuotaReason,
-  retrievedAt: number = NOW,
-): QuotaDisplay {
-  return { kind: "stale", snapshot: { label: "ChatGPT account", windows, retrievedAt }, reason };
+function fresh(windows: CodexQuotaWindow[], retrievedAt: number = NOW): CodexQuotaResult {
+  return { ok: true, data: { label: "ChatGPT account", windows, retrievedAt } };
 }
 
 /** A failed-read display (the reason renders immediately). */
-function unavailable(reason: CodexQuotaReason): QuotaDisplay {
-  return { kind: "unavailable", reason };
+function unavailable(reason: CodexQuotaReason): CodexQuotaResult {
+  return { ok: false, reason };
 }
 
 /** Run the real adapter parser (wham/usage payload -> main windows). */
@@ -381,7 +374,6 @@ it("display: the complement stays exact and close values do not merge", () => {
 function sidebarTexts(v: SidebarView): string[] {
   const texts: string[] = [v.title, v.commandHint];
   if (v.unavailable !== undefined) texts.push(v.unavailable);
-  if (v.staleNote !== undefined) texts.push(v.staleNote);
   for (const w of v.windows)
     texts.push(w.label, w.pctText, w.usedText, w.metaLine, w.resetShort, w.resetText);
   return texts;
@@ -653,76 +645,6 @@ it("buildSidebarView: failures show their specific short diagnosis; the full rea
   expect(
     lineIncludes(dialog3.sections[0].lines, "The ChatGPT account reported no quota windows."),
   ).toBeTruthy();
-});
-
-// ---------------------------------------------------------------- stale data
-
-it("buildSidebarView: stale data keeps its rows and carries the age marking", () => {
-  const view = buildSidebarView(
-    input({
-      codexEnabled: true,
-      // Retrieved 5 minutes ago; the reset is still ahead.
-      quota: stale(
-        [window({ usedPercent: 72, resetsAt: HOUR_LATER_SEC })],
-        "network-error",
-        NOW - 300_000,
-      ),
-    }),
-  );
-  expect(view.windows.length).toBe(1);
-  expect(view.unavailable).toBe(undefined);
-  expect(view.staleNote).toBe("Stale · last read 5min ago");
-  // The rows themselves are the retained data (never substituted stats).
-  expect(view.windows[0].pctText).toBe("28% remaining");
-  assertNoLocalNumbers(view);
-});
-
-it("buildSidebarView: stale with no usable window shows the no-usable-data state only", () => {
-  const view = buildSidebarView(
-    input({ codexEnabled: true, quota: stale([window({ usedPercent: null })], "timeout") }),
-  );
-  expect(view.windows.length).toBe(0);
-  expect(view.unavailable).toBe("No usable quota data");
-  expect(view.staleNote).toBe(undefined);
-});
-
-it("buildCompactView: stale data is marked with its age and never presented as fresh", () => {
-  const view = buildCompactView(
-    input({
-      codexEnabled: true,
-      quota: stale(
-        [window({ usedPercent: 72, resetsAt: HOUR_LATER_SEC })],
-        "rate-limited",
-        NOW - 120_000,
-      ),
-    }),
-  );
-  expect(joinParts(view.parts)).toBe("primary: 28% (1h) · Stale · last read 2min ago");
-  // The marking is a muted part after the windows.
-  expect(partTones(view.parts)).toEqual(["label", "warn", "muted", "muted"]);
-});
-
-it("buildDialogView: retained stale data is marked with age, keeps its rows, and carries the failure", () => {
-  const dialog = buildDialogView(
-    input({
-      codexEnabled: true,
-      quota: stale(
-        [window({ usedPercent: 72, resetsAt: HOUR_LATER_SEC })],
-        "server-error",
-        NOW - 300_000,
-      ),
-    }),
-  );
-  const lines = dialog.sections[0].lines;
-  // note, stale marking, window row, failure reason.
-  expect(lines.length).toBe(4);
-  expect(lineIncludes(lines, "Stale · last read 5min ago")).toBeTruthy();
-  expect(lineIncludes(lines, "primary: 28% remaining · 72% used · resets in 1h")).toBeTruthy();
-  expect(
-    lineIncludes(lines, "The quota endpoint reported a server error (HTTP 5xx)."),
-  ).toBeTruthy();
-  // Stale data is never presented as fresh: no "Updated" timestamp.
-  expect(dialog.updatedAt).toBe(undefined);
 });
 
 it("buildDialogView: the initial loading state is distinct from a failure", () => {
@@ -1093,7 +1015,7 @@ it("buildDialogView: codex lines carry pct, used, and the full reset; failures a
   expect(partTones(ok.lines[1])).toEqual(["label", "ok", "muted", "ok", "muted"]);
 
   const failed = buildDialogView(
-    input({ codexEnabled: true, quota: { kind: "unavailable", reason: "http-error" } }),
+    input({ codexEnabled: true, quota: { ok: false, reason: "http-error" } }),
   ).sections[0];
   expect(lineIncludes(failed.lines, "Quota unavailable")).toBeTruthy();
   expect(
@@ -1125,17 +1047,9 @@ it("buildDialogView: updatedAt only for a successful quota snapshot", () => {
 
   // A failed read: no timestamp (a stale one must not survive a failure).
   const failed = buildDialogView(
-    input({ codexEnabled: true, quota: { kind: "unavailable", reason: "http-error" } }),
+    input({ codexEnabled: true, quota: { ok: false, reason: "http-error" } }),
   );
   expect(failed.updatedAt).toBe(undefined);
-
-  // Retained stale data: no "Updated" line either — the successful
-  // timestamp stays distinct from failed attempts, and the stale note
-  // carries the age instead.
-  const staleView = buildDialogView(
-    input({ codexEnabled: true, quota: stale([window()], "network-error") }),
-  );
-  expect(staleView.updatedAt).toBe(undefined);
 
   // Quota disabled: never a timestamp.
   const disabled = buildDialogView(input({ codexEnabled: false }));

@@ -180,7 +180,7 @@ it("localizer: catalog keys used by formatters exist in every locale", () => {
   }
 });
 
-it("catalogs: the quota diagnostic and stale keys exist in every locale", () => {
+it("catalogs: the quota diagnostic keys exist in every locale", () => {
   const keys: CatalogKey[] = [
     "stateLoading",
     "stateDisabledShort",
@@ -188,7 +188,6 @@ it("catalogs: the quota diagnostic and stale keys exist in every locale", () => 
     "reasonApiKeyOnlyShort",
     "reasonIncompatibleOauthShort",
     "reasonSignInShort",
-    "staleNote",
     "reasonNoOpenaiLogin",
     "reasonApiKeyOnly",
     "reasonIncompatibleOauth",
@@ -208,7 +207,5 @@ it("catalogs: the quota diagnostic and stale keys exist in every locale", () => 
   ];
   for (const locale of SUPPORTED_LOCALES) {
     for (const key of keys) expect(CATALOGS[locale][key]).toBeTruthy();
-    // The stale marking carries its age placeholder in every locale.
-    expect(CATALOGS[locale].staleNote).toContain("{age}");
   }
 });

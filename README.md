@@ -78,7 +78,7 @@ Select one of the following:
 #### Git package (recommended)
 
 ```sh
-opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.5.0'
+opencode plugin add 'github:Celtic-Bytes/gpt-use-plugin#v0.6.0'
 ```
 
 OpenCode fetches the tagged release with its built-in installer (which needs
@@ -202,7 +202,7 @@ sidebar itself (the setting and toggle above control the whole sidebar).
    package, run:
 
    ```sh
-   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.5.0'
+   opencode plugin remove 'github:Celtic-Bytes/gpt-use-plugin#v0.6.0'
    ```
 
    For the GitHub Release or Local option, delete the entry from the
@@ -236,8 +236,7 @@ GitHub release. The maintainer steps are documented in
 `--experimental-ffi` flag themselves, so no shell setup is needed.
 
 Layout: `src/tui.tsx` (plugin entry, slots, keymap, dialog), `src/view.ts`
-(pure presentation model), `src/quota-state.ts` (pure quota-state transitions:
-fresh/stale/failure display policy), `src/usage.ts` (session-stats adapter),
+(pure presentation model), `src/usage.ts` (session-stats adapter),
 `src/codex.ts` (ChatGPT quota adapter: reads the stored login and calls the
 usage endpoint), `src/i18n.ts` (catalogs and localizer), `src/ids.ts`
 (stable identifiers). Tests live in `tests/`.
@@ -332,19 +331,20 @@ under those terms.
   explicit `codexQuota: false` is still respected) and the panel is clearly
   tagged "ChatGPT account". When the quota is unavailable the plugin shows a
   specific localized diagnosis — sign-in guidance for the login-related
-  states, the failure reason, or a visibly stale retained reading — instead
-  of guessing; it never logs in, never installs anything, and never presents
+  states or the failure reason. It never logs in, never installs anything, and never presents
   OpenCode-recorded local usage as a remaining quota.
 - **Undocumented endpoint**: `chatgpt.com/backend-api/wham/usage` is not a
   public API; OpenAI may change or close it without notice. The adapter is
   defensive (redirects refused, JSON content type required, 256 KB cap,
   duration-based window classification, percentages clamped) and degrades to
-  a specific localized diagnosis instead of inventing data: each failure maps
-  to its own factual reason (never a raw error), the first two consecutive
-  transient failures keep the last successful reading visible as a marked
-  stale reading, and the third shows the reason immediately. Retries after
-  repeated transient failures are spaced out with a bounded backoff. Unit
-  tests cover the payload shapes and every failure path with a fake fetch.
+  a specific localized diagnosis if the response is unusable.
+- **Refresh and recovery**: the plugin checks quota at startup and every
+  90 seconds, even after repeated failures. An error immediately replaces
+  the previous reading. The next successful check restores the quota.
+  Opening `/openai-use` requests an extra check if at least 15 seconds
+  have passed since the last attempt finished. Checks never overlap.
+  Both automatic and manual checks respect a valid `Retry-After` header
+  from the server.
 - **Token lifetime**: the stored access token expires (roughly an hour).
   OpenCode renews it on the next OpenAI model call; until then the panel may
   show the expired-login diagnosis ("ChatGPT login rejected or expired"), and

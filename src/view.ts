@@ -11,8 +11,7 @@
  *   exists they render a SPECIFIC localized state — initial loading,
  *   disabled, a short failure reason, or the "no usable data" line, with
  *   the /connect → OpenAI → Codex guidance for the login-related states —
- *   instead of one generic "quota unavailable". Retained stale data is
- *   always marked with its age and never presented as fresh. Local
+ *   instead of one generic "quota unavailable". Local
  *   OpenCode-recorded stats are NEVER substituted for the remaining quota,
  *   in any widget.
  * - Local OpenCode-recorded usage appears only in the details dialog,
@@ -42,8 +41,7 @@
  * - All text comes from catalogs (or safe normalized values); no raw ANSI.
  */
 import type { LocalUsageResult } from "./usage.ts";
-import type { CodexQuotaReason, CodexQuotaWindow } from "./codex.ts";
-import type { QuotaDisplay } from "./quota-state.ts";
+import type { CodexQuotaReason, CodexQuotaResult, CodexQuotaWindow } from "./codex.ts";
 import type { Localizer } from "./i18n.ts";
 
 /** Bar width in terminal cells (demo layout: 20). */
@@ -137,11 +135,6 @@ export interface SidebarView {
    * details dialog; login-related states carry the /connect guidance.
    * Local stats are never substituted for it. */
   readonly unavailable?: string;
-  /** Localized stale marking with age ("Stale · last read 5min ago"),
-   * present whenever retained (stale) data is shown: the rows above are
-   * never presented as fresh. Mutually exclusive with the usable-window
-   * rendering of a failed read. */
-  readonly staleNote?: string;
   /** Command hint for the heading row, with literal punctuation:
    * " (/openai-use)". Rendered as a faint inline span right after the bold
    * title; the sidebar has no footer. */
@@ -164,12 +157,10 @@ export interface DialogView {
 
 export interface ViewInput {
   readonly local: LocalUsageResult | undefined;
-  /** The quota display state projected from the plugin's quota-state
-   * tracker: fresh data, stale retained data (with the failure warning),
-   * or the failure reason alone. `undefined` means no read has settled
+  /** Latest quota result. `undefined` means no read has settled
    * yet (the initial loading state); disabled is carried by
    * {@link ViewInput.codexEnabled}. */
-  readonly quota: QuotaDisplay | undefined;
+  readonly quota: CodexQuotaResult | undefined;
   /** Whether the optional Codex adapter is enabled (option omitted or
    * `true`; an explicit `false` or an invalid value disables it). */
   readonly codexEnabled: boolean;
@@ -407,8 +398,7 @@ export function codexShortReason(reason: CodexQuotaReason, localizer: Localizer)
  * unknown rows, without gauges), and a specific localized state line when
  * no usable quota exists: initial loading, disabled, the short failure
  * reason (with the /connect → OpenAI → Codex guidance for the login-related
- * states), or "no usable data". Retained stale data keeps its rows and is
- * marked with its age below them — never presented as fresh. Local
+ * states), or "no usable data". Local
  * OpenCode-recorded stats are never shown here and never stand in for the
  * remaining quota. The full failure reason lives in the details dialog.
  */
@@ -418,7 +408,6 @@ export function buildSidebarView(input: ViewInput): SidebarView {
 
   const windows: WindowView[] = [];
   let unavailable: string | undefined;
-  let staleNote: string | undefined;
 
   if (!codexEnabled) {
     // Disabled: the specific localized state replaces the generic one.
@@ -427,25 +416,17 @@ export function buildSidebarView(input: ViewInput): SidebarView {
     // Enabled, no read settled yet: the localized initial loading state
     // (distinct from a failure and from "no data").
     unavailable = localizer.t("stateLoading");
-  } else if (quota.kind === "unavailable") {
+  } else if (!quota.ok) {
     // Failed read or no usable data: the specific short diagnosis, with the
     // /connect guidance for the login-related states. The full reason stays
     // in the details dialog.
     unavailable = codexShortReason(quota.reason, localizer);
   } else {
-    // Fresh or stale: render the windows. Stale data (retained across
-    // transient failures, already reset-filtered by the tracker display)
-    // carries the age marking and is never presented as fresh.
-    const all = quota.snapshot.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
+    const all = quota.data.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
     if (all.some((w) => w.remainingPct !== null)) {
       // At least one usable window: show every reported row; unknown ones
       // render without gauges or metadata.
       windows.push(...all);
-      if (quota.kind === "stale") {
-        staleNote = localizer.tf("staleNote", {
-          age: localizer.formatDuration(now - quota.snapshot.retrievedAt),
-        });
-      }
     } else {
       // No usable window (none reported, or all unknown): show the specific
       // "no usable data" state only — no unknown rows beside it — instead
@@ -458,7 +439,6 @@ export function buildSidebarView(input: ViewInput): SidebarView {
     title: localizer.t("sidebarTitle"),
     windows,
     ...(unavailable !== undefined ? { unavailable } : {}),
-    ...(staleNote !== undefined ? { staleNote } : {}),
     // Literal punctuation around the catalog command: the heading renders
     // it as a faint inline span after the bold title.
     commandHint: ` (${localizer.t("command")})`,
@@ -485,8 +465,7 @@ function withCommand(text: string, localizer: Localizer): string {
  * direct future countdown, or the localized past-reset indicator for a past
  * or equal timestamp; no parentheses at all when no reset is reported) in
  * the muted style. Windows are separated by a single space; a successful
- * line carries no command hint. Retained stale data appends the localized
- * stale marking with its age — never presented as fresh. Unknown windows
+ * line carries no command hint. Unknown windows
  * are omitted, a real 0% stays distinct from unknown, and local
  * OpenCode-recorded stats are never substituted for the remaining quota.
  * When no window is usable the line falls back to the specific localized
@@ -498,12 +477,12 @@ export function buildCompactView(input: ViewInput): CompactView {
   const { quota, codexEnabled, now, localizer } = input;
   const barWidth = Math.min(24, Math.max(8, Math.round(input.barWidth ?? DEFAULT_BAR_WIDTH)));
 
-  if (codexEnabled && quota !== undefined && quota.kind !== "unavailable") {
-    const views = quota.snapshot.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
+  if (codexEnabled && quota !== undefined && quota.ok) {
+    const views = quota.data.windows.map((w) => buildWindowView(w, localizer, now, barWidth));
     const worst = mostRestrictive(views);
     if (worst) {
       const parts: TextPart[] = [];
-      quota.snapshot.windows.forEach((source, index) => {
+      quota.data.windows.forEach((source, index) => {
         const view = views[index];
         // Unknown windows are omitted entirely: never a "0%", never a
         // placeholder beside the known ones.
@@ -528,16 +507,6 @@ export function buildCompactView(input: ViewInput): CompactView {
           parts.push({ text: ` (${clause})`, tone: "muted" });
         }
       });
-      if (quota.kind === "stale") {
-        // Stale data is visibly marked with its age: the countdown alone
-        // could suggest freshness, so the marking always follows.
-        parts.push({
-          text: ` · ${localizer.tf("staleNote", {
-            age: localizer.formatDuration(now - quota.snapshot.retrievedAt),
-          })}`,
-          tone: "muted",
-        });
-      }
       // The aggregate level keeps the most-restrictive pick.
       return { parts, level: worst.level };
     }
@@ -548,7 +517,7 @@ export function buildCompactView(input: ViewInput): CompactView {
   let stateText: string;
   if (!codexEnabled) stateText = localizer.t("stateDisabledShort");
   else if (quota === undefined) stateText = localizer.t("stateLoading");
-  else if (quota.kind === "unavailable") stateText = codexShortReason(quota.reason, localizer);
+  else if (!quota.ok) stateText = codexShortReason(quota.reason, localizer);
   else stateText = localizer.t("reasonNoQuotaDataShort"); // no usable window in the data
   return {
     parts: [{ text: withCommand(stateText, localizer), tone: "muted" }],
@@ -574,23 +543,11 @@ export function buildDialogView(input: ViewInput): DialogView {
     // Enabled, first read still in flight: the localized loading state
     // (distinct from a failure and from "no data").
     codexSection.lines.push(muted(localizer.t("stateLoading")));
-  } else if (quota.kind === "unavailable") {
+  } else if (!quota.ok) {
     codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
     codexSection.lines.push(muted(codexReasonText(quota.reason, localizer)));
   } else {
-    // Fresh or stale data. Retained stale data is marked with its age
-    // first and carries the failure that triggered the retention after
-    // the window rows — never presented as fresh.
-    if (quota.kind === "stale") {
-      codexSection.lines.push(
-        muted(
-          localizer.tf("staleNote", {
-            age: localizer.formatDuration(now - quota.snapshot.retrievedAt),
-          }),
-        ),
-      );
-    }
-    for (const w of quota.snapshot.windows) {
+    for (const w of quota.data.windows) {
       const view = buildWindowView(w, localizer, now, barWidth);
       // Period label base; remaining and used values in the window's
       // severity color (an unknown window never looks like a known
@@ -607,15 +564,11 @@ export function buildDialogView(input: ViewInput): DialogView {
       parts.push({ text: ` · ${view.resetText}`, tone: "muted" });
       codexSection.lines.push(parts);
     }
-    if (quota.snapshot.windows.length === 0) {
+    if (quota.data.windows.length === 0) {
       codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
       codexSection.lines.push(muted(localizer.t("noQuotaData")));
-    } else if (!quota.snapshot.windows.some((w) => w.usedPercent !== null)) {
+    } else if (!quota.data.windows.some((w) => w.usedPercent !== null)) {
       codexSection.lines.push(muted(localizer.t("quotaUnavailable")));
-    }
-    if (quota.kind === "stale") {
-      // The failure that triggered the retention is part of the details.
-      codexSection.lines.push(muted(codexReasonText(quota.reason, localizer)));
     }
   }
   sections.push(codexSection);
@@ -664,14 +617,11 @@ export function buildDialogView(input: ViewInput): DialogView {
     ],
   });
 
-  // "Updated …" comes from a FRESH successful quota snapshot itself: a
-  // loading, failed, disabled, or retained-stale state carries none — the
-  // successful timestamp stays distinct from failed attempts, and stale
-  // data is marked with its age instead.
+  // Only a successful quota read supplies the update time.
   const updatedAt =
-    input.codexEnabled && quota !== undefined && quota.kind === "fresh"
+    input.codexEnabled && quota !== undefined && quota.ok
       ? localizer.tf("updatedAt", {
-          time: localizer.formatDateTime(Math.floor(quota.snapshot.retrievedAt / 1000)),
+          time: localizer.formatDateTime(Math.floor(quota.data.retrievedAt / 1000)),
         })
       : undefined;
 

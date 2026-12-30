@@ -66,9 +66,6 @@ const en = {
   resetPassedShort: "reported reset passed",
   resetsIn: "resets in {duration}",
   noQuotaData: "The ChatGPT account reported no quota windows.",
-  /** Stale marking with age, shown wherever retained (stale) data renders —
-   * the data is never presented as fresh. */
-  staleNote: "Stale · last read {age} ago",
   reasonDisabled:
     "ChatGPT quota reads are disabled. Remove the codexQuota option from your plugin settings to enable them again.",
   reasonNoCompatibleCredential:
@@ -241,7 +238,6 @@ const es: Record<CatalogKey, string> = {
   resetPassedShort: "reinicio informado ya pasó",
   resetsIn: "se reinicia en {duration}",
   noQuotaData: "La cuenta de ChatGPT no informa de ventanas de cuota.",
-  staleNote: "Obsoleta · última lectura hace {age}",
   reasonDisabled:
     "Las lecturas de cuota de ChatGPT están desactivadas. Elimina la opción codexQuota de la configuración del plugin para volver a activarlas.",
   reasonNoCompatibleCredential:
@@ -332,7 +328,6 @@ const fr: Record<CatalogKey, string> = {
   resetPassedShort: "réinitialisation indiquée dépassée",
   resetsIn: "réinitialisation dans {duration}",
   noQuotaData: "Le compte ChatGPT ne renvoie aucune fenêtre de quota.",
-  staleNote: "Obsolète · dernière lecture il y a {age}",
   reasonDisabled:
     "Les lectures de quota ChatGPT sont désactivées. Supprimez l'option codexQuota des réglages du plugin pour les activer à nouveau.",
   reasonNoCompatibleCredential:

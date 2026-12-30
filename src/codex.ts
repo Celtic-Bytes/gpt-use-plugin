@@ -24,13 +24,8 @@
  *   break the user's login. An expired or rejected access token is
  *   reported as `auth-failed`; OpenCode renews the stored token on the next
  *   OpenAI model call, after which the periodic read succeeds.
- * - Fresh data only. The adapter itself returns only fresh results: any
- *   retention of a previous snapshot across failures is the caller's
- *   explicit, bounded policy (see quota-state.ts), never implicit here. No
- *   raw plan, credit, email, user, or account details are retained; only
- *   normalized quota windows (the selected account id may be announced to
- *   the caller's optional internal seam for private comparisons, but it
- *   never enters results or rendered data).
+ * - Only normalized quota windows and a timestamp are returned on success.
+ *   Account details never enter the result or the view.
  * - The access token is held in memory for a single request; it is never
  *   returned in results, logged, or persisted by this module.
  */
@@ -113,7 +108,23 @@ export interface CodexQuotaSnapshot {
 
 export type CodexQuotaResult =
   | { readonly ok: true; readonly data: CodexQuotaSnapshot }
-  | { readonly ok: false; readonly reason: CodexQuotaReason };
+  | { readonly ok: false; readonly reason: CodexQuotaReason; readonly retryAt?: number };
+
+/** Retry-After gives a minimum delay in seconds or an absolute HTTP date.
+ * Keep only a future deadline in epoch milliseconds, never the raw header. */
+function retryDeadline(header: string | null, now: number): number | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  let deadline: number;
+  if (/^\d+$/.test(value)) {
+    deadline = now + Number(value) * 1000;
+  } else {
+    deadline = Date.parse(value);
+    // Date.parse also accepts malformed delays like "-1" and "1.5".
+    if (new Date(deadline).toUTCString() !== value) return undefined;
+  }
+  return Number.isSafeInteger(deadline) && deadline > now ? deadline : undefined;
+}
 
 /** The credential fields the quota read needs, nothing else. */
 export interface QuotaCredential {
@@ -272,16 +283,6 @@ export interface CodexQuotaReadOptions {
   readonly deadlineMs?: number;
   /** Abort the in-flight read. */
   readonly signal?: AbortSignal;
-  /**
-   * Internal, optional account-selection seam: called with the selected
-   * account id ONLY (never the access token or any other secret) right
-   * after the credential resolves and before the request is issued, so the
-   * caller can keep private same-account comparisons (e.g. retaining a
-   * last-good snapshot only while the account is confirmed unchanged). The
-   * id is for comparison inside the caller only: it never enters results or
-   * rendered data. Best-effort: a throwing callback never fails the read.
-   */
-  readonly onAccountSelected?: (accountID: string) => void;
 }
 
 /** Map an HTTP status to a failure reason (2xx handled by the caller). */
@@ -302,9 +303,7 @@ function reasonForStatus(status: number): CodexQuotaReason {
  * compatible one (classifying unusable stored states factually: no OpenAI
  * login, API-key-only, or incompatible OAuth), then a single GET to
  * {@link USAGE_ENDPOINT} with the access token, the account id, and the
- * official client's user agent. When an account-selection seam is provided
- * it is notified of the selected account id (id only, never the token)
- * right before the request. Redirections are refused, the body must be JSON
+ * official client's user agent. Redirections are refused, the body must be JSON
  * within the size cap, and the deadline bounds the whole request. On 401 the
  * read fails as `auth-failed` without retrying: OpenCode renews the stored
  * token on its next OpenAI model call (see module header). Never throws;
@@ -351,8 +350,7 @@ export async function readCodexQuota(
   // response guards. The lookup has its own failure category (the seam
   // itself failing); a cancellation still maps to timeout/network-error.
   // After the lookup: the credential scan classifies an unusable stored
-  // state factually, the selected account id is announced (best-effort, id
-  // only) before the request, and the payload guards distinguish an
+  // state factually, and the payload guards distinguish an
   // unrecognized shape from a recognized rate_limit with no window. It
   // re-checks the shared signal after EVERY await — the credential list,
   // the response, and the body — so a late result never advances past a
@@ -384,19 +382,6 @@ export async function readCodexQuota(
       if (scan.kind !== "resolved") return { ok: false, reason: scan.kind };
       const credential = scan.credential;
 
-      // Announce the selected account (id only — never the token) BEFORE
-      // the request, so the caller can keep private same-account
-      // comparisons. Best-effort: an internal notification seam must never
-      // fail the read.
-      const onAccountSelected = options.onAccountSelected;
-      if (onAccountSelected !== undefined) {
-        try {
-          onAccountSelected(credential.accountID);
-        } catch {
-          // Intentionally ignored; see above.
-        }
-      }
-
       const response = await fetchFn(USAGE_ENDPOINT, {
         method: "GET",
         redirect: "error",
@@ -412,7 +397,9 @@ export async function readCodexQuota(
       if (controller.signal.aborted) return cancelled();
 
       if (response.status < 200 || response.status >= 300) {
-        return { ok: false, reason: reasonForStatus(response.status) };
+        const reason = reasonForStatus(response.status);
+        const retryAt = retryDeadline(response.headers.get("retry-after"), now());
+        return retryAt === undefined ? { ok: false, reason } : { ok: false, reason, retryAt };
       }
       const contentType = response.headers.get("content-type") ?? "";
       if (!/json/i.test(contentType)) return { ok: false, reason: "invalid-response" };

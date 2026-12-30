@@ -46,17 +46,17 @@ used, window duration, and reset time. It calculates the remaining percentage fr
 percentage; a missing value is not treated as zero. Each window's duration comes from the
 response, not its position. The plugin does not display additional per-model or code-review limits.
 
-When quota reads are active, the TUI reads quota on startup and roughly every 90
-seconds. Opening `/openai-use` also triggers a refresh if there is no successful
-reading or if the last one is more than 15 seconds old, without starting a
-second request while one is already in progress. A failed or data-less state
+When quota reads are active, the TUI reads quota on startup and every 90
+seconds. Opening `/openai-use` can trigger an extra read 15 seconds after the
+last attempt finished, whether it succeeded or failed. The periodic schedule
+stays fixed. The plugin skips a check if a read is in progress. A failed or data-less state
 never falls back to local usage: the sidebar and compact line show a specific
 localized state instead — the initial loading line, the disabled line, a short
 failure reason (with the /connect → OpenAI → Codex guidance for the
 login-related states), or the "no usable data" line — while the details dialog
 carries the full reason.
 
-## Failure diagnosis, retries, and stale readings
+## Failure diagnosis and retries
 
 Every failure maps to its own factual reason — never a raw error, never an
 invented cause: no stored ChatGPT login, an API-key-only credential, a stored
@@ -67,24 +67,15 @@ token, endpoint access denied, rate limiting, a server error, an unexpected
 HTTP error, a timeout, a network error, an unrecognized response, a malformed
 payload, or "no usable quota windows".
 
-The last successful reading is retained — with its original timestamp and a
-visible stale marking ("Stale · last read … ago") — only across the first two
-consecutive **transient** failures (network, timeout, 429, 5xx) of the same
-confirmed ChatGPT account. The third consecutive transient failure, an account
-switch, any non-transient failure, and any failure without a prior success show
-the reason immediately and clear the retained data; a snapshot of another or an
-unconfirmed account is never shown. Retained windows whose reset has passed are
-never rendered — not even between retries — and a real 0% remaining is never
-dropped by age.
+The first failure immediately replaces the quota and its update time with
+the diagnosis. Repeated failures do not increase the interval. After an
+outage, the next successful read restores the quota on all three surfaces.
 
-After three consecutive transient failures, attempts are spaced out with a
-bounded backoff (180 seconds, then doubling, capped at 10 minutes) that neither
-the periodic refresh nor the dialog's forced one bypasses; the failure itself
-is always displayed immediately when it settles, never deferred. A successful
-read always replaces the retained data and resets the counters. The account id
-is used only for this same-account comparison inside the plugin: it never
-appears in any rendered output, result, or log. The policy lives in the pure,
-offline-tested [`src/quota-state.ts`](../src/quota-state.ts) helper.
+If an HTTP error includes `Retry-After`, the [adapter](../src/codex.ts)
+converts a delay in seconds or a standard GMT HTTP date into a deadline.
+The [TUI](../src/tui.tsx) skips both scheduled and manual quota checks
+before that time. The next eligible check runs on the regular schedule
+or when the dialog opens. Missing, invalid or expired values add no delay.
 
 ## What local usage means
 

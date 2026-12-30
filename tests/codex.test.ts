@@ -373,71 +373,17 @@ it("read: tokens never appear in the result", async () => {
   expect(!serialized.includes("refresh-token-secret")).toBeTruthy();
 });
 
-// ---- readCodexQuota: account selection seam ---------------------------------
-
-it("read: the account seam is notified with the account id only, before the request", async () => {
-  const order: string[] = [];
-  const { fn } = fakeFetch(() => {
-    order.push("fetch");
-    return json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } });
-  });
-  const accountIds: string[] = [];
-  const result = await read({
-    fetch: fn,
-    listCredentials: async () => [entry()],
-    onAccountSelected: (accountID) => {
-      accountIds.push(accountID);
-      order.push("account");
-    },
-  });
-  expect(result.ok).toBe(true);
-  expect(accountIds).toEqual([ACCOUNT_ID]);
-  // Notified before the request is issued, exactly once per read.
-  expect(order).toEqual(["account", "fetch"]);
-});
-
-it("read: the account seam never receives the token and stays out of the result", async () => {
-  const seen: string[] = [];
+it("read: account and access token stay out of the result", async () => {
   const { fn } = fakeFetch(() =>
     json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }),
   );
   const result = await read({
     fetch: fn,
     listCredentials: async () => [entry()],
-    onAccountSelected: (accountID) => seen.push(accountID),
   });
-  expect(seen).toEqual([ACCOUNT_ID]);
-  expect(!seen.join(",").includes(ACCESS_TOKEN)).toBeTruthy();
-  // The result carries only normalized windows: not even the account id.
+  expect(result.ok).toBe(true);
+  expect(JSON.stringify(result)).not.toContain(ACCESS_TOKEN);
   expect(!JSON.stringify(result).includes(ACCOUNT_ID)).toBeTruthy();
-});
-
-it("read: a throwing account seam never fails the read", async () => {
-  const { fn } = fakeFetch(() =>
-    json({ rate_limit: { primary_window: win(1, 18000, 1), secondary_window: null } }),
-  );
-  const result = await read({
-    fetch: fn,
-    listCredentials: async () => [entry()],
-    onAccountSelected: () => {
-      throw new Error("seam bug");
-    },
-  });
-  expect(result.ok).toBe(true);
-});
-
-it("read: the account seam is not called when no credential resolves", async () => {
-  const { fn } = fakeFetch(() => json({}));
-  let calls = 0;
-  const result = await read({
-    fetch: fn,
-    listCredentials: async () => [entry({ integrationID: "anthropic" })],
-    onAccountSelected: () => {
-      calls += 1;
-    },
-  });
-  expect(result).toEqual({ ok: false, reason: "no-openai-login" });
-  expect(calls).toBe(0);
 });
 
 // ---- readCodexQuota: HTTP failures -----------------------------------------
@@ -456,6 +402,27 @@ it("read: 403 is access-denied", async () => {
   expect(await read({ fetch: fn, listCredentials: async () => [entry()] })).toEqual({
     ok: false,
     reason: "access-denied",
+  });
+});
+
+it.each([
+  [429, "120", NOW + 120_000],
+  [503, new Date(NOW + 180_000).toUTCString(), NOW + 180_000],
+  [429, new Date(NOW - 1000).toUTCString(), undefined],
+  [429, "0", undefined],
+  [429, "-5", undefined],
+  [429, "1.5", undefined],
+  [429, "999999999999999999999", undefined],
+  [429, "invalid", undefined],
+] as const)("read: %i with Retry-After %s", async (status, header, retryAt) => {
+  const { fn } = fakeFetch(
+    () => new Response(null, { status, headers: { "Retry-After": header } }),
+  );
+  const result = await read({ fetch: fn, listCredentials: async () => [entry()] });
+  expect(result).toEqual({
+    ok: false,
+    reason: status === 429 ? "rate-limited" : "server-error",
+    retryAt,
   });
 });
 
